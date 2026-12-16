@@ -49,3 +49,11 @@ This document records the major design choices made while refactoring `SystemInp
 - **Structured domain dataclasses in `src/pownet/input_models.py`**: Added `ThermalData`, `StorageData`, `DemandData`, `NondispatchGroup`, `NetworkData`, and `ContractData`.
 - **Composed `SystemInput` facade**: Replaced ~80 flat instance attributes on `SystemInput` with 7 typed sub-models (`config`, `thermal`, `storage`, `demand_data`, `nondispatch`, `network`, `contracts`).
 - **Zero-breakage migration**: Exposed backward-compatible `property` shims via `_proxy` / `_nd_proxy` so all existing builders, constraints, and tests continue to work identically while new code and unit tests can target individual sub-models directly.
+
+---
+
+## Phase 4: Static vs. Dynamic Transmission Representation
+
+### 4.1 Replace Duplicated 8,760-Row Transmission DataFrames with `EdgeTimeSeries`
+- **`EdgeTimeSeries` in `src/pownet/input_models.py`**: Replaced eager 8,760-row duplication of static `susceptance` and `line_capacity` (`_create_timeseries_of_edges`) with `EdgeTimeSeries`, which stores static edge data in O(|E|) memory (a single dictionary) while supporting time-varying DataFrames via `EdgeTimeSeries.from_dataframe(df)`.
+- **Backward-compatible & fast lookups**: Implemented `.loc[timestep, edge]`, `.columns`, `.empty`, `len()`, `has_negative()`, and `.to_dataframe()` on `EdgeTimeSeries`, plus `NetworkData.get_line_capacity()` / `get_susceptance()`, so existing builders and constraints (`system.py`, `system_constr.py`, `variable_func.py`) work unchanged with O(1) lookups and O(|E|) validation.

@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pandas as pd
 
 from pownet.input import SystemInput
-from pownet.input_models import SimulationConfig
+from pownet.input_models import EdgeTimeSeries, SimulationConfig
 from pownet.input_validator import InputValidator
 
 
@@ -359,6 +359,41 @@ class TestSystemInput(unittest.TestCase):
             self.assertEqual(
                 inputs.contracts.all_unit_contracts(), inputs.get_unit_contracts()
             )
+
+    def test_static_transmission_edge_timeseries_behavior(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._create_minimal_model(tmpdir, num_days=2)
+            inputs = SystemInput(
+                input_folder=tmpdir,
+                model_name="tiny",
+                year=2020,
+                sim_horizon=24,
+                num_sim_days=2,
+            )
+            inputs.load_and_check_data()
+
+            self.assertIsInstance(inputs.line_capacity, EdgeTimeSeries)
+            self.assertIsInstance(inputs.susceptance, EdgeTimeSeries)
+            self.assertTrue(inputs.line_capacity.is_static)
+            self.assertEqual(len(inputs.line_capacity), 48)
+            self.assertIn(("NodeA", "NodeB"), inputs.susceptance.columns)
+            # Both DataFrame-style .loc and typed NetworkData accessors work
+            self.assertEqual(inputs.line_capacity.loc[1, ("NodeA", "NodeB")], 600.0)
+            self.assertEqual(inputs.line_capacity.loc[48, ("NodeA", "NodeB")], 600.0)
+            self.assertEqual(
+                inputs.network.get_susceptance(("NodeA", "NodeB"), 24), 10.0
+            )
+            # Materializing a DataFrame on demand produces 1-based 48-row DataFrame
+            df = inputs.line_capacity.to_dataframe()
+            self.assertEqual(df.shape, (48, 1))
+            self.assertEqual(df.loc[48, ("NodeA", "NodeB")], 600.0)
+
+            # Negative static susceptance is caught by InputValidator
+            inputs.susceptance = EdgeTimeSeries.from_static(
+                {("NodeA", "NodeB"): -1.0}, num_hours=48
+            )
+            with self.assertRaisesRegex(ValueError, "susceptance must be non-negative"):
+                inputs.check_data()
 
 
 if __name__ == "__main__":

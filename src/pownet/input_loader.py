@@ -11,6 +11,8 @@ import gurobipy as gp
 from gurobipy import GRB
 import pandas as pd
 
+from .input_models import EdgeTimeSeries
+
 if TYPE_CHECKING:
     from .input import SystemInput
 
@@ -222,47 +224,26 @@ class CsvInputLoader:
                 [u for u in unit_names if must_take_series.get(u) == 1],
             )
 
-    @staticmethod
-    def _create_timeseries_of_edges(
-        edges: gp.tuplelist, num_sim_hours: int, data, column_name: str
-    ) -> pd.DataFrame:
-        """Expand static edge values into an hourly MultiIndex DataFrame."""
-        df = pd.DataFrame(
-            data,
-            index=pd.MultiIndex.from_tuples(edges, names=["source", "sink"]),
-            columns=[column_name],
-        ).T
-        df = df.loc[df.index.repeat(num_sim_hours)].reset_index(drop=True)
-        df.index += 1
-        return df
-
     def load_transmission(self, inputs: SystemInput) -> None:
         """Load transmission topology, capacities, susceptance, locations, and cycle map."""
         transmission = self.read_csv("pownet_transmission.csv")
 
         if not transmission.empty:
             inputs.nodes = set(transmission.source).union(set(transmission.sink))
-            inputs.edges = gp.tuplelist(
-                transmission.set_index(["source", "sink"]).index.tolist()
+            indexed_tx = transmission.set_index(["source", "sink"])
+            inputs.edges = gp.tuplelist(indexed_tx.index.tolist())
+
+            susceptance_dict = indexed_tx["susceptance"].to_dict()
+            line_cap_dict = indexed_tx["line_capacity"].to_dict()
+
+            inputs.susceptance = EdgeTimeSeries.from_static(
+                susceptance_dict, num_hours=inputs.num_sim_hours
             )
-            inputs.susceptance = self._create_timeseries_of_edges(
-                edges=inputs.edges,
-                num_sim_hours=inputs.num_sim_hours,
-                data=transmission.susceptance.values,
-                column_name="susceptance",
-            )
-            inputs.line_capacity = self._create_timeseries_of_edges(
-                edges=inputs.edges,
-                num_sim_hours=inputs.num_sim_hours,
-                data=transmission.line_capacity.values,
-                column_name="line_capacity",
+            inputs.line_capacity = EdgeTimeSeries.from_static(
+                line_cap_dict, num_hours=inputs.num_sim_hours
             )
             inputs.max_line_capacity = transmission["line_capacity"].max()
-            inputs.rated_line_capacities = (
-                transmission[["source", "sink", "line_capacity"]]
-                .set_index(["source", "sink"])
-                .to_dict()["line_capacity"]
-            )
+            inputs.rated_line_capacities = line_cap_dict
 
             try:
                 inputs.line_locations = pd.read_csv(

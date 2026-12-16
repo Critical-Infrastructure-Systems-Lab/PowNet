@@ -148,14 +148,133 @@ class NetworkData:
 
     nodes: set[str] = field(default_factory=lambda: {"b1"})
     edges: gp.tuplelist = field(default_factory=gp.tuplelist)
-    line_capacity: pd.DataFrame = field(default_factory=pd.DataFrame)
+    line_capacity: "EdgeTimeSeries | pd.DataFrame" = field(
+        default_factory=lambda: EdgeTimeSeries()
+    )
     rated_line_capacities: dict[tuple[str, str], float] = field(default_factory=dict)
     line_locations: pd.DataFrame = field(default_factory=pd.DataFrame)
-    susceptance: pd.DataFrame = field(default_factory=pd.DataFrame)
+    susceptance: "EdgeTimeSeries | pd.DataFrame" = field(
+        default_factory=lambda: EdgeTimeSeries()
+    )
     cycle_map: dict = field(default_factory=dict)
     max_line_capacity: float = 0
     node_generator: dict[str, list[str]] = field(default_factory=dict)
     node_edge: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+
+    def get_line_capacity(self, edge: tuple[str, str], timestep: int) -> float:
+        """Return line capacity for (edge, timestep) whether static or time-varying."""
+        if isinstance(self.line_capacity, EdgeTimeSeries):
+            return self.line_capacity.get(edge, timestep)
+        return self.line_capacity.loc[timestep, edge]
+
+    def get_susceptance(self, edge: tuple[str, str], timestep: int) -> float:
+        """Return susceptance for (edge, timestep) whether static or time-varying."""
+        if isinstance(self.susceptance, EdgeTimeSeries):
+            return self.susceptance.get(edge, timestep)
+        return self.susceptance.loc[timestep, edge]
+
+
+class _EdgeTimeSeriesLoc:
+    """DataFrame-compatible `.loc[timestep, edge]` indexer for EdgeTimeSeries."""
+
+    def __init__(self, parent: "EdgeTimeSeries") -> None:
+        self._parent = parent
+
+    def __getitem__(self, key: tuple[int, tuple[str, str]]) -> float:
+        timestep, edge = key
+        return self._parent.get(edge, timestep)
+
+
+class EdgeTimeSeries:
+    """Memory-efficient container for static or time-varying edge parameters.
+
+    For static edge parameters (e.g., from ``pownet_transmission.csv``), stores
+    only O(|E|) values in a dictionary instead of duplicating them across all
+    ``num_sim_hours`` rows, while preserving DataFrame-compatible ``.loc``,
+    ``.columns``, ``.empty``, and ``len()`` access for existing consumers.
+    """
+
+    def __init__(
+        self,
+        static_values: dict[tuple[str, str], float] | None = None,
+        num_hours: int = 0,
+        dataframe: pd.DataFrame | None = None,
+    ) -> None:
+        self._static_values: dict[tuple[str, str], float] | None = (
+            dict(static_values) if static_values is not None else None
+        )
+        self._num_hours: int = num_hours
+        self._df: pd.DataFrame | None = dataframe
+        self.loc = _EdgeTimeSeriesLoc(self)
+
+    @classmethod
+    def from_static(
+        cls, values: dict[tuple[str, str], float], num_hours: int
+    ) -> "EdgeTimeSeries":
+        """Create a static O(|E|) edge series valid for timesteps 1..num_hours."""
+        return cls(static_values=values, num_hours=num_hours)
+
+    @classmethod
+    def from_dataframe(cls, df: pd.DataFrame) -> "EdgeTimeSeries":
+        """Wrap an existing time-varying edge DataFrame."""
+        return cls(dataframe=df)
+
+    @property
+    def is_static(self) -> bool:
+        return self._df is None
+
+    @property
+    def empty(self) -> bool:
+        if self._df is not None:
+            return self._df.empty
+        return not self._static_values
+
+    @property
+    def columns(self):
+        if self._df is not None:
+            return self._df.columns
+        if self._static_values is None:
+            return pd.MultiIndex.from_tuples([], names=["source", "sink"])
+        return self._static_values.keys()
+
+    def __len__(self) -> int:
+        if self._df is not None:
+            return len(self._df)
+        return self._num_hours if self._static_values else 0
+
+    def get(self, edge: tuple[str, str], timestep: int) -> float:
+        """O(1) lookup for static data; `.loc` lookup for time-varying data."""
+        if self._df is not None:
+            return self._df.loc[timestep, edge]
+        if self._static_values is None or edge not in self._static_values:
+            raise KeyError(edge)
+        if not 1 <= timestep <= self._num_hours:
+            raise KeyError(timestep)
+        return self._static_values[edge]
+
+    def has_negative(self) -> bool:
+        """Check whether any stored value is strictly negative in O(|E|) for static data."""
+        if self._df is not None:
+            return bool((not self._df.empty) and (self._df < 0).any().any())
+        if not self._static_values:
+            return False
+        return any(v < 0 for v in self._static_values.values())
+
+    def to_dataframe(self) -> pd.DataFrame:
+        """Materialize a full hourly MultiIndex DataFrame if explicitly requested."""
+        if self._df is not None:
+            return self._df.copy()
+        if not self._static_values or self._num_hours <= 0:
+            return pd.DataFrame()
+        edges = list(self._static_values.keys())
+        values = [list(self._static_values.values())]
+        df = pd.DataFrame(
+            values,
+            columns=pd.MultiIndex.from_tuples(edges, names=["source", "sink"]),
+        )
+        df = df.loc[df.index.repeat(self._num_hours)].reset_index(drop=True)
+        df.index += 1
+        return df
 
 
 @dataclass

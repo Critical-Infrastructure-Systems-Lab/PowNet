@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
+from .input_models import EdgeTimeSeries
+
 if TYPE_CHECKING:
     from .input import SystemInput
 
@@ -114,8 +116,11 @@ class InputValidator:
     @staticmethod
     def _check_non_negative_capacities(inputs: SystemInput, errors: list[str]) -> None:
         for attr in HOURLY_CAPACITY_ATTRS:
-            temp_df = getattr(inputs, attr)
-            if (not temp_df.empty) and (temp_df < 0).any().any():
+            temp = getattr(inputs, attr)
+            if isinstance(temp, EdgeTimeSeries):
+                if temp.has_negative():
+                    errors.append(f"PowNet: {attr} must be non-negative.")
+            elif (not temp.empty) and (temp < 0).any().any():
                 errors.append(f"PowNet: {attr} must be non-negative.")
 
     @staticmethod
