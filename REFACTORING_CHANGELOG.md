@@ -30,3 +30,8 @@ This document records the major design choices made while refactoring `SystemInp
 - **New module `src/pownet/input_models.py`**: Introduced `SimulationConfig` dataclass encapsulating all 17 scalar modeling parameters (`input_folder`, `model_name`, `year`, `sim_horizon`, `num_sim_days`, `dc_opf`, reserve/loss/capacity factors, and penalty factors) plus computed properties (`model_dir`, `num_sim_hours`).
 - **Centralized scalar validation**: Consolidated `dc_opf`, `sim_horizon`, and `[0, 1]` factor bounds into `SimulationConfig.validate()`, invoked from `__post_init__()` and `SystemInput.check_data()` (removing duplicate checks).
 - **Backward compatibility**: Kept `SystemInput.__init__` signature unchanged, added `SystemInput.from_config(config)`, and exposed `@property` shims on `SystemInput` delegating to `self.config`.
+
+### 2.2 Consolidate `InputValidator` Module
+- **New module `src/pownet/input_validator.py`**: Extracted all consistency checks from `SystemInput.check_data()` (~200 lines) into `InputValidator` with dedicated per-concern methods (`_check_config`, `_check_node_connectivity`, `_check_timeseries_lengths`, `_check_non_negative_capacities`, `_check_thermal_derated_capacity`, `_check_spin_reserve`, `_check_unit_counts_and_topology`, `_check_name_uniqueness`, `_check_ess_attachments`).
+- **Aggregated error reporting**: Added `InputValidator.collect_errors(inputs)` so `InputValidator.validate(inputs)` reports all validation failures in a single `ValueError` (while preserving exact single-error messages when only one check fails).
+- **Thin delegation**: `SystemInput.check_data()` now delegates directly to `InputValidator.validate(self)`.

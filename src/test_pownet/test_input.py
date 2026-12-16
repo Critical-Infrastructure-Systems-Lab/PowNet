@@ -9,6 +9,7 @@ import pandas as pd
 
 from pownet.input import SystemInput
 from pownet.input_models import SimulationConfig
+from pownet.input_validator import InputValidator
 
 
 def _write_csv(folder: str, filename: str, content: str) -> None:
@@ -312,6 +313,29 @@ class TestSystemInput(unittest.TestCase):
             self.assertEqual(inputs.config, cfg)
             self.assertEqual(inputs.num_sim_hours, 24)
             self.assertEqual(inputs.max_demand_node, "NodeA")
+
+    def test_input_validator_collects_multiple_errors(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._create_minimal_model(tmpdir)
+            inputs = SystemInput(
+                input_folder=tmpdir,
+                model_name="tiny",
+                year=2020,
+                sim_horizon=24,
+                num_sim_days=1,
+            )
+            inputs.load_data()
+            # Introduce two independent validation errors
+            inputs.solar_capacity.iloc[0, 0] = -5.0
+            inputs.spin_reserve_mw = 99999.0
+
+            errors = InputValidator.collect_errors(inputs)
+            self.assertEqual(len(errors), 2)
+            self.assertTrue(any("solar_capacity must be non-negative" in e for e in errors))
+            self.assertTrue(any("Spin reserve cannot be larger" in e for e in errors))
+
+            with self.assertRaisesRegex(ValueError, "failed with 2 errors"):
+                inputs.check_data()
 
 
 if __name__ == "__main__":
