@@ -150,8 +150,6 @@ class SystemInput:
         self.ess_self_discharge_rate: dict[str, float] = {}
         self.ess_derated_capacity: pd.DataFrame = pd.DataFrame()
 
-        self.ess_unit_node: dict[str, str] = {}
-
         # Demand
         self.demand: pd.DataFrame = pd.DataFrame()
         self.total_demand: pd.Series = pd.Series()
@@ -211,7 +209,7 @@ class SystemInput:
         self.solar_units: list[str] = []
         self.wind_units: list[str] = []
         self.import_units: list[str] = []
-        self.all_generators: set[str] = []
+        self.all_generators: set[str] = set()
 
         self.storage_units: list = []
 
@@ -264,7 +262,7 @@ class SystemInput:
             return pd.read_csv(os.path.join(self.model_dir, filename), header=0)
         return pd.DataFrame()
 
-    def _get_column_pairs_as_dict(self, df: pd.DataFrame) -> list:
+    def _get_column_pairs_as_dict(self, df: pd.DataFrame) -> dict[str, str]:
         """
         Extracts dictionary pairs from the DataFrame's multi-index columns.
 
@@ -457,22 +455,21 @@ class SystemInput:
         return capacity_data, unit_node_map
 
     def _load_contract_costs(self):
-        self.fuel_contracts = self._check_and_load_csv("thermal_unit.csv")
-        if not self.fuel_contracts.empty:
-            self.fuel_contracts = self.fuel_contracts.set_index("name")[
+        thermal_df = self._check_and_load_csv("thermal_unit.csv")
+        if not thermal_df.empty:
+            self.fuel_contracts = thermal_df.set_index("name")[
                 "fuel_contract"
             ].to_dict()
 
-        self.nondispatch_contracts = self._check_and_load_csv("nondispatch_unit.csv")
-        if not self.nondispatch_contracts.empty:
-            self.nondispatch_contracts = self.nondispatch_contracts.set_index("name")[
+        nondispatch_df = self._check_and_load_csv("nondispatch_unit.csv")
+        if not nondispatch_df.empty:
+            self.nondispatch_contracts = nondispatch_df.set_index("name")[
                 "contract"
             ].to_dict()
 
-        # Add ESS contracts to nondispatch_contracts
-        self.ess_contracts = self._check_and_load_csv("energy_storage.csv")
-        if not self.ess_contracts.empty:
-            self.ess_contracts = self.ess_contracts.set_index("name")[
+        ess_df = self._check_and_load_csv("energy_storage.csv")
+        if not ess_df.empty:
+            self.ess_contracts = ess_df.set_index("name")[
                 "cost_contract"
             ].to_dict()
 
@@ -521,10 +518,12 @@ class SystemInput:
                     "hydropower_weekly.csv", fuel_type="hydropower"
                 )
             )
+            weekly_hydro_max_capacity = self.weekly_hydro_capacity.max().to_dict()
+            self.hydro_max_capacity.update(weekly_hydro_max_capacity)
 
         if os.path.exists(os.path.join(self.model_dir, "hydro_min_capacity.csv")):
-            self.hydro_min_capacity = pd.read_csv(
-                os.path.join(self.model_dir, "hydro_min_capacity.csv")
+            self.hydro_min_capacity = self._load_timeseries_from_csv(
+                "hydro_min_capacity.csv", header_levels=0
             )
 
         # Check that the names do not repeat across different types
@@ -668,8 +667,8 @@ class SystemInput:
 
         # Demand nodes
         self.demand_nodes = self.demand.columns.tolist()
-        # Identify the node with the maximum demand
-        self.max_demand_node = self.demand.idxmax().idxmax()
+        # Identify the node with the maximum peak demand
+        self.max_demand_node = self.demand.max().idxmax()
 
         #################
         # Hydropower
@@ -865,6 +864,7 @@ class SystemInput:
             )
 
         nodes_to_check = [
+            ("thermal_unit_node", "Thermal units"),
             ("hydro_unit_node", "Hydropower units"),
             ("daily_hydro_unit_node", "Daily hydropower units"),
             ("weekly_hydro_unit_node", "Weekly hydropower units"),
@@ -947,18 +947,20 @@ class SystemInput:
         # The derated capacities of thermal units must be above its minimum capacity
         ##################################
 
-        if not (self.thermal_derated_capacity >= self.thermal_min_capacity).all().all():
-            # Identify units with derated capacity below the minimum capacity
-            units_below_min_capacity = (
-                self.thermal_derated_capacity[
-                    self.thermal_derated_capacity < self.thermal_min_capacity
-                ]
-                .stack()
-                .index.tolist()
-            )
-            raise ValueError(
-                f"PowNet: The derated capacity of thermal units must be above the minimum capacity:\n{units_below_min_capacity}"
-            )
+        if not self.thermal_derated_capacity.empty:
+            min_cap_series = pd.Series(self.thermal_min_capacity)
+            if not (self.thermal_derated_capacity >= min_cap_series).all().all():
+                # Identify units with derated capacity below the minimum capacity
+                units_below_min_capacity = (
+                    self.thermal_derated_capacity[
+                        self.thermal_derated_capacity < min_cap_series
+                    ]
+                    .stack()
+                    .index.tolist()
+                )
+                raise ValueError(
+                    f"PowNet: The derated capacity of thermal units must be above the minimum capacity:\n{units_below_min_capacity}"
+                )
 
         ##################################
         # Spinning reserve cannot be larger than the whole system's demand
@@ -1038,16 +1040,20 @@ class SystemInput:
         # ESS must be connected to either a node or a generator
         ##################################
 
-        assigned_ess = (
-            list(self.ess_hydro_units.keys())
-            + list(self.ess_daily_hydro_units.keys())
-            + list(self.ess_weekly_hydro_units.keys())
-            + list(self.ess_solar_units.keys())
-            + list(self.ess_wind_units.keys())
-            + list(self.ess_thermal_units.keys())
-            + list(self.ess_substation_units.keys())
+        assigned_ess_count = sum(
+            len(units)
+            for group in (
+                self.ess_hydro_units,
+                self.ess_daily_hydro_units,
+                self.ess_weekly_hydro_units,
+                self.ess_solar_units,
+                self.ess_wind_units,
+                self.ess_thermal_units,
+                self.ess_substation_units,
+            )
+            for units in group.values()
         )
-        if len(assigned_ess) != len(self.ess_unit_attach):
+        if assigned_ess_count != len(self.ess_unit_attach):
             raise ValueError(
                 "PowNet: Energy storage systems must be connected to either a node or a generator."
             )
@@ -1098,7 +1104,7 @@ class SystemInput:
 
         """
         )
-        logger.warning(input_summary)
+        logger.info(input_summary)
 
     def load_and_check_data(self):
         """Load and check the input data."""
@@ -1119,7 +1125,14 @@ class SystemInput:
             ValueError: If the timeseries does not contain all units of the given type.
         """
 
-        allowed_unit_types = ["hydro", "daily_hydro","solar", "wind", "import"]
+        allowed_unit_types = [
+            "hydro",
+            "daily_hydro",
+            "weekly_hydro",
+            "solar",
+            "wind",
+            "import",
+        ]
         if unit_type not in allowed_unit_types:
             raise ValueError(f"Given unit type: {unit_type} not supported.")
 
@@ -1127,16 +1140,16 @@ class SystemInput:
 
         if len(capacity_df) != len(current_capacity):
             raise ValueError(
-                "PowNet: The length of the hydropower timeseries must remain the same."
+                f"PowNet: The length of the {unit_type} timeseries must remain the same."
             )
-        
+
         # Check that index matches
         if not capacity_df.index.equals(current_capacity.index):
             raise ValueError(
-                "PowNet: The index of the hydropower timeseries must remain the same."
+                f"PowNet: The index of the {unit_type} timeseries must remain the same."
             )
-        
-        # Check that all hydropower units are present
+
+        # Check that all units are present
         if set(capacity_df.columns) != set(current_capacity.columns):
             raise ValueError(
                 "PowNet: Unit names in the capacity timeseries must remain the same."
