@@ -35,3 +35,8 @@ This document records the major design choices made while refactoring `SystemInp
 - **New module `src/pownet/input_validator.py`**: Extracted all consistency checks from `SystemInput.check_data()` (~200 lines) into `InputValidator` with dedicated per-concern methods (`_check_config`, `_check_node_connectivity`, `_check_timeseries_lengths`, `_check_non_negative_capacities`, `_check_thermal_derated_capacity`, `_check_spin_reserve`, `_check_unit_counts_and_topology`, `_check_name_uniqueness`, `_check_ess_attachments`).
 - **Aggregated error reporting**: Added `InputValidator.collect_errors(inputs)` so `InputValidator.validate(inputs)` reports all validation failures in a single `ValueError` (while preserving exact single-error messages when only one check fails).
 - **Thin delegation**: `SystemInput.check_data()` now delegates directly to `InputValidator.validate(self)`.
+
+### 2.3 Extract `CsvInputLoader` and Declarative Non-Dispatchable Registry
+- **New module `src/pownet/input_loader.py`**: Extracted all CSV/JSON reading and parsing logic (~600 lines) from `SystemInput` into `CsvInputLoader`, keeping `SystemInput.load_data()`, `load_thermal_unit_params()`, and `load_ess_params()` as thin delegates.
+- **Declarative `NONDISPATCH_SPECS` registry**: Replaced repetitive per-unit-type loading blocks for `hydro`, `daily_hydro`, `weekly_hydro`, `solar`, `wind`, and `import` with a single `NONDISPATCH_SPECS` table used across capacity loading, `must_take` extraction, contracted capacity grouping, topology indexing, and `update_capacity()`.
+- **Clean loader-scoped caching**: Moved `_csv_cache` into `CsvInputLoader` so `SystemInput` holds no I/O state.

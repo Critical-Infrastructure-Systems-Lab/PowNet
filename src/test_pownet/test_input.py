@@ -245,7 +245,7 @@ class TestSystemInput(unittest.TestCase):
                 sim_horizon=24,
                 num_sim_days=1,
             )
-            with patch("pownet.input.pd.read_csv", side_effect=tracking_read_csv):
+            with patch("pownet.input_loader.pd.read_csv", side_effect=tracking_read_csv):
                 inputs.load_and_check_data()
 
             for filename in (
@@ -258,8 +258,6 @@ class TestSystemInput(unittest.TestCase):
                     1,
                     f"Expected {filename} to be read once, got {read_files.count(filename)}",
                 )
-            # Cache should be cleared after load_data() finishes
-            self.assertEqual(inputs._csv_cache, {})
 
     def test_contract_costs_and_topology_mappings(self):
         with tempfile.TemporaryDirectory() as tmpdir:
