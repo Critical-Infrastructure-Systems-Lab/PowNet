@@ -3,6 +3,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import pandas as pd
 
@@ -224,6 +225,59 @@ class TestSystemInput(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "Thermal units must be connected"):
                 inputs.load_and_check_data()
+
+    def test_csv_files_are_read_at_most_once_during_load(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._create_minimal_model(tmpdir, with_ess=True)
+            read_files: list[str] = []
+            real_read_csv = pd.read_csv
+
+            def tracking_read_csv(filepath_or_buffer, *args, **kwargs):
+                read_files.append(os.path.basename(str(filepath_or_buffer)))
+                return real_read_csv(filepath_or_buffer, *args, **kwargs)
+
+            inputs = SystemInput(
+                input_folder=tmpdir,
+                model_name="tiny",
+                year=2020,
+                sim_horizon=24,
+                num_sim_days=1,
+            )
+            with patch("pownet.input.pd.read_csv", side_effect=tracking_read_csv):
+                inputs.load_and_check_data()
+
+            for filename in (
+                "thermal_unit.csv",
+                "nondispatch_unit.csv",
+                "energy_storage.csv",
+            ):
+                self.assertEqual(
+                    read_files.count(filename),
+                    1,
+                    f"Expected {filename} to be read once, got {read_files.count(filename)}",
+                )
+            # Cache should be cleared after load_data() finishes
+            self.assertEqual(inputs._csv_cache, {})
+
+    def test_contract_costs_and_topology_mappings(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._create_minimal_model(tmpdir, with_ess=True)
+            inputs = SystemInput(
+                input_folder=tmpdir,
+                model_name="tiny",
+                year=2020,
+                sim_horizon=24,
+                num_sim_days=1,
+            )
+            inputs.load_and_check_data()
+            self.assertEqual(inputs.contract_costs[("gas_c", 1)], 5.0)
+            self.assertEqual(inputs.contract_costs[("solar_c", 24)], 0.0)
+            self.assertEqual(inputs.contract_costs[("ess_c", 12)], 2.0)
+            self.assertEqual(inputs.node_generator["NodeA"], ["T1"])
+            self.assertEqual(inputs.node_generator["NodeB"], ["S1"])
+            self.assertEqual(inputs.node_edge["NodeA"], [("NodeA", "NodeB")])
+            self.assertEqual(inputs.node_edge["NodeB"], [("NodeA", "NodeB")])
+            self.assertEqual(inputs.max_line_capacity, 600.0)
 
 
 if __name__ == "__main__":

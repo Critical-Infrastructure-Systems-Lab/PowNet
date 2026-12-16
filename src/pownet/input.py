@@ -12,6 +12,8 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
+DATE_COLS = frozenset({"year", "month", "day", "hour", "date", "datetime"})
+
 
 class SystemInput:
     def __init__(
@@ -227,6 +229,9 @@ class SystemInput:
         self.nodes: set[str] = set(["b1"])  # Will get overwritten by the actual nodes
         self.node_edge: dict[str, list[str]] = {}
 
+        # Short-lived cache used during load_data() to avoid reading CSVs multiple times
+        self._csv_cache: dict[str, pd.DataFrame] = {}
+
     def _load_timeseries_from_csv(
         self, filename: str, header_levels: int
     ) -> pd.DataFrame:
@@ -234,15 +239,18 @@ class SystemInput:
         - Date columns are dropped from the DataFrame
         - PowNet indexing starts at 1
         """
-        date_cols = ["year", "month", "day", "hour", "date", "datetime"]
-        # If there are header levels, we drop the date columns at the lowest level
-        col_level = None
-        if header_levels > 0:
-            col_level = 0
-        timeseries = pd.read_csv(
-            os.path.join(self.model_dir, filename),
-            header=list(range(header_levels + 1)),
-        ).drop(date_cols, level=col_level, axis=1, errors="ignore")
+        filepath = os.path.join(self.model_dir, filename)
+        if header_levels == 0:
+            timeseries = pd.read_csv(
+                filepath,
+                header=0,
+                usecols=lambda col: col not in DATE_COLS,
+            )
+        else:
+            timeseries = pd.read_csv(
+                filepath,
+                header=list(range(header_levels + 1)),
+            ).drop(list(DATE_COLS), level=0, axis=1, errors="ignore")
         timeseries.index += 1
         return timeseries
 
@@ -257,10 +265,16 @@ class SystemInput:
         return pd.DataFrame()
 
     def _check_and_load_csv(self, filename: str) -> pd.DataFrame:
-        """Check if the CSV file exists and load it."""
-        if os.path.exists(os.path.join(self.model_dir, filename)):
-            return pd.read_csv(os.path.join(self.model_dir, filename), header=0)
-        return pd.DataFrame()
+        """Check if the CSV file exists and load it (cached during load_data)."""
+        if filename in self._csv_cache:
+            return self._csv_cache[filename]
+        filepath = os.path.join(self.model_dir, filename)
+        if os.path.exists(filepath):
+            df = pd.read_csv(filepath, header=0)
+        else:
+            df = pd.DataFrame()
+        self._csv_cache[filename] = df
+        return df
 
     def _get_column_pairs_as_dict(self, df: pd.DataFrame) -> dict[str, str]:
         """
@@ -390,14 +404,6 @@ class SystemInput:
             "pownet_ess_derated_capacity.csv", header_levels=0
         )
 
-    def _add_units_to_node(self, node, unit_node_dict):
-        """
-        Helper method to add units to the node_generator dictionary.
-        """
-        for unit, unit_node in unit_node_dict.items():
-            if unit_node == node:
-                self.node_generator[node].append(unit)
-
     def _store_generators_by_node(self):
         """
         Store the generators by node in a dictionary : {
@@ -406,16 +412,19 @@ class SystemInput:
         }
         Generators include thermal, hydro, solar, wind, and import units.
         """
-        self.node_generator = {}
-        for node in self.nodes:
-            self.node_generator[node] = []
-            self._add_units_to_node(node, self.thermal_unit_node)
-            self._add_units_to_node(node, self.hydro_unit_node)
-            self._add_units_to_node(node, self.daily_hydro_unit_node)
-            self._add_units_to_node(node, self.weekly_hydro_unit_node)
-            self._add_units_to_node(node, self.solar_unit_node)
-            self._add_units_to_node(node, self.wind_unit_node)
-            self._add_units_to_node(node, self.import_unit_node)
+        self.node_generator = {node: [] for node in self.nodes}
+        for unit_node_dict in (
+            self.thermal_unit_node,
+            self.hydro_unit_node,
+            self.daily_hydro_unit_node,
+            self.weekly_hydro_unit_node,
+            self.solar_unit_node,
+            self.wind_unit_node,
+            self.import_unit_node,
+        ):
+            for unit, node in unit_node_dict.items():
+                if node in self.node_generator:
+                    self.node_generator[node].append(unit)
 
     def _store_edges_by_node(self):
         """
@@ -424,12 +433,13 @@ class SystemInput:
         node2:['edge3', 'edge4']
         }
         """
-        self.node_edge = {}
-        for node in self.nodes:
-            self.node_edge[node] = []
-            for edge in self.edges:
-                if node in edge:
-                    self.node_edge[node].append(edge)
+        self.node_edge = {node: [] for node in self.nodes}
+        for edge in self.edges:
+            src, dst = edge
+            if src in self.node_edge:
+                self.node_edge[src].append(edge)
+            if dst in self.node_edge and dst != src:
+                self.node_edge[dst].append(edge)
 
     def _load_capacity_and_update_fuelmap_and_get_unit_node(
         self, csv_filename: str, fuel_type: str
@@ -484,11 +494,11 @@ class SystemInput:
                 f"PowNet: Marginal cost timeseries must be of length {self.num_sim_hours}."
             )
 
-        self.contract_costs = {
-            (col, idx): value
-            for col in contract_costs_df.columns
-            for idx, value in contract_costs_df[col].items()
-        }
+        self.contract_costs = (
+            contract_costs_df.unstack().to_dict()
+            if not contract_costs_df.empty
+            else {}
+        )
 
     def _load_hydropower(self) -> None:
 
@@ -555,12 +565,11 @@ class SystemInput:
 
     def _load_nondispatchable_must_take_units(self):
         # A system can comprise only thermal units
-        if not os.path.exists(os.path.join(self.model_dir, "nondispatch_unit.csv")):
+        nondispatch_df = self._check_and_load_csv("nondispatch_unit.csv")
+        if nondispatch_df.empty:
             return
 
-        must_take_info = pd.read_csv(
-            os.path.join(self.model_dir, "nondispatch_unit.csv"), header=0
-        ).set_index("name")["must_take"]
+        must_take_info = nondispatch_df.set_index("name")["must_take"]
 
         unit_types = {
             "hydro": self.hydro_unit_node,
@@ -609,6 +618,8 @@ class SystemInput:
         nondispatch_df = self._check_and_load_csv("nondispatch_unit.csv")
         if nondispatch_df.empty:
             return
+        # Work on a copy to avoid mutating the cached DataFrame
+        nondispatch_df = nondispatch_df.copy()
         # Replace -1 in the contracted_capacity column to GRB.INFINITY
         nondispatch_df["contracted_capacity"] = (
             nondispatch_df["contracted_capacity"]
@@ -649,6 +660,14 @@ class SystemInput:
         """Load the input data for the power system model.
         Timeseries are loaded as dataframes with the index starting at 1.
         """
+        self._csv_cache.clear()
+        try:
+            self._load_all_data()
+        finally:
+            self._csv_cache.clear()
+
+    def _load_all_data(self):
+        """Internal implementation of load_data() with active CSV caching."""
 
         #################
         # Thermal units
@@ -754,7 +773,7 @@ class SystemInput:
                 data=transmission.line_capacity.values, column_name="line_capacity"
             )
 
-            self.max_line_capacity = self.line_capacity.max().max()
+            self.max_line_capacity = transmission["line_capacity"].max()
 
             # Capacity of each line segment
             self.rated_line_capacities = (
@@ -810,7 +829,7 @@ class SystemInput:
                 self.spin_reserve_mw, index=range(1, self.num_sim_hours + 1)
             )
         else:
-            self.spin_requirement = self.demand.sum(axis=1) * self.spin_reserve_factor
+            self.spin_requirement = self.total_demand * self.spin_reserve_factor
 
         #################
         # List of units
@@ -967,7 +986,7 @@ class SystemInput:
         ##################################
 
         if self.spin_reserve_mw is not None:
-            if (self.spin_reserve_mw > self.demand.sum(axis=1)).any():
+            if (self.spin_reserve_mw > self.total_demand).any():
                 raise ValueError(
                     "PowNet: Spin reserve cannot be larger than demand at any time."
                 )
@@ -1070,7 +1089,7 @@ class SystemInput:
         {'No. of edges':<25} = {len(self.edges)}
         {'No. of thermal units':<25} = {len(self.thermal_unit_node)}
         {'No. of demand nodes':<25} = {len(self.demand_nodes)}
-        {'Peak demand':<25} = {round(self.demand.sum(axis=1).max())} MW
+        {'Peak demand':<25} = {round(self.total_demand.max())} MW
 
         ---- Renewable capacities ----
         {'Hydropower units':<25} = {len(self.hydro_unit_node)}

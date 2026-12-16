@@ -14,3 +14,10 @@ This document records the major design choices made while refactoring `SystemInp
 - **Weekly hydropower parity**: Included `weekly_hydro_capacity.max()` in `hydro_max_capacity` and added `"weekly_hydro"` to `update_capacity()`'s allowed unit types (with dynamic `{unit_type}` error messages).
 - **Validation & cleanliness**: Added `thermal_unit_node` to the node-connectivity check in `check_data()`; compared `thermal_derated_capacity` against an explicit `pd.Series(self.thermal_min_capacity)` only when non-empty; removed unused `ess_unit_node`; fixed `all_generators` default (`set()`) and `_get_column_pairs_as_dict` return annotation; changed `print_summary()` logging level from `WARNING` to `INFO`.
 - **Test coverage**: Added unit tests in `src/test_pownet/test_input.py` to lock down `SystemInput` behavior before structural refactoring.
+
+### 1.2 Optimize CSV I/O and Data Processing Loops
+- **Single-read CSV caching**: Added a short-lived `_csv_cache` scoped to `load_data()` (cleared in a `finally` block) so `thermal_unit.csv`, `nondispatch_unit.csv`, and `energy_storage.csv` are each read from disk once instead of 2–3 times.
+- **Skip unused date columns upfront**: Filtered `DATE_COLS` via `usecols` in `pd.read_csv()` for single-header timeseries CSVs rather than parsing and dropping them afterward.
+- **Vectorized `contract_costs` construction**: Replaced nested Python dict comprehension over `contract_costs_df` with `contract_costs_df.unstack().to_dict()`.
+- **Linear-time topology indexing**: Rewrote `_store_generators_by_node()` and `_store_edges_by_node()` from $O(|V|\cdot|G|)$ / $O(|V|\cdot|E|)$ nested loops to single-pass $O(|V|+|G|)$ / $O(|V|+|E|)$ dictionary population.
+- **Reuse precomputed aggregates**: Reused `self.total_demand` in `spin_requirement`, `check_data()`, and `print_summary()` instead of recomputing `self.demand.sum(axis=1)`, and computed `max_line_capacity` directly from `transmission["line_capacity"].max()`.
