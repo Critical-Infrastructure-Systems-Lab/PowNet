@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pandas as pd
 
 from pownet.input import SystemInput
+from pownet.input_models import SimulationConfig
 
 
 def _write_csv(folder: str, filename: str, content: str) -> None:
@@ -278,6 +279,39 @@ class TestSystemInput(unittest.TestCase):
             self.assertEqual(inputs.node_edge["NodeA"], [("NodeA", "NodeB")])
             self.assertEqual(inputs.node_edge["NodeB"], [("NodeA", "NodeB")])
             self.assertEqual(inputs.max_line_capacity, 600.0)
+
+    def test_simulation_config_validation_and_from_config(self):
+        with self.assertRaisesRegex(ValueError, "Line flow must be either"):
+            SimulationConfig(
+                input_folder=".", model_name="m", year=2020, sim_horizon=24, dc_opf="ac"
+            )
+        with self.assertRaisesRegex(ValueError, "Simulation horizon"):
+            SimulationConfig(
+                input_folder=".", model_name="m", year=2020, sim_horizon=12
+            )
+        with self.assertRaisesRegex(ValueError, "Generation loss factor"):
+            SimulationConfig(
+                input_folder=".",
+                model_name="m",
+                year=2020,
+                sim_horizon=24,
+                gen_loss_factor=1.5,
+            )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._create_minimal_model(tmpdir)
+            cfg = SimulationConfig(
+                input_folder=tmpdir,
+                model_name="tiny",
+                year=2020,
+                sim_horizon=24,
+                num_sim_days=1,
+            )
+            inputs = SystemInput.from_config(cfg)
+            inputs.load_and_check_data()
+            self.assertEqual(inputs.config, cfg)
+            self.assertEqual(inputs.num_sim_hours, 24)
+            self.assertEqual(inputs.max_demand_node, "NodeA")
 
 
 if __name__ == "__main__":

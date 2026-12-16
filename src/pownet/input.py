@@ -10,6 +10,8 @@ import gurobipy as gp
 from gurobipy import GRB
 import pandas as pd
 
+from .input_models import SimulationConfig
+
 logger = logging.getLogger(__name__)
 
 DATE_COLS = frozenset({"year", "month", "day", "hour", "date", "datetime"})
@@ -58,55 +60,29 @@ class SystemInput:
             ess_discharge_shortfall_penalty_factor (float): ESS discharge shortfall penalty factor. Default is 900.
         """
 
-        self.model_name: str = model_name
-        self.model_dir: str = os.path.join(input_folder, model_name)
-        self.year: int = year
-        self.sim_horizon: int = sim_horizon
-
-        self.num_sim_days: int = num_sim_days
-        self.num_sim_hours: int = num_sim_days * 24
-
-        # Choose to use these variables or not
-        self.use_spin_var: bool = use_spin_var
-        self.use_nondispatch_status_var: bool = use_nondispatch_status_var
+        self.config: SimulationConfig = SimulationConfig(
+            input_folder=input_folder,
+            model_name=model_name,
+            year=year,
+            sim_horizon=sim_horizon,
+            num_sim_days=num_sim_days,
+            use_spin_var=use_spin_var,
+            dc_opf=dc_opf,
+            use_nondispatch_status_var=use_nondispatch_status_var,
+            spin_reserve_factor=spin_reserve_factor,
+            spin_reserve_mw=spin_reserve_mw,
+            gen_loss_factor=gen_loss_factor,
+            line_loss_factor=line_loss_factor,
+            line_capacity_factor=line_capacity_factor,
+            load_shortfall_penalty_factor=load_shortfall_penalty_factor,
+            load_curtail_penalty_factor=load_curtail_penalty_factor,
+            spin_shortfall_penalty_factor=spin_shortfall_penalty_factor,
+            ess_discharge_shortfall_penalty_factor=ess_discharge_shortfall_penalty_factor,
+        )
 
         # The timestamp is used to create a unique folder for the model
         self.timestamp: str = datetime.now().strftime("%Y%m%d_%H%M")
-
         self.model_id: str = f"{self.timestamp}_{self.model_name}_{self.sim_horizon}"
-
-        # DC representation of the power flow model
-        if dc_opf not in ["kirchhoff", "voltage_angle"]:
-            raise ValueError(
-                "PowNet: Line flow must be either 'kirchhoff' or 'voltage_angle'."
-            )
-        self.dc_opf: str = dc_opf
-
-        # The spin reserve factor is a fraction of total demand, so should be between 0 and 1
-        if not 0 <= spin_reserve_factor <= 1:
-            raise ValueError("PowNet: Spin reserve factor must be between 0 and 1.")
-        self.spin_reserve_factor: float = spin_reserve_factor
-        self.spin_reserve_mw: float = spin_reserve_mw
-
-        self.gen_loss_factor: float = gen_loss_factor
-        self.line_loss_factor: float = line_loss_factor
-
-        # The line capacity factor is the fraction of the line capacity
-        # that can be used. It is used to account for the uncertainty in
-        # the line capacity.
-        self.line_capacity_factor: float = line_capacity_factor
-
-        # The shortfall penalty is the cost of not meeting the demand. (USD/MWh)
-        self.load_shortfall_penalty_factor: float = load_shortfall_penalty_factor
-        self.load_curtail_penalty_factor: float = load_curtail_penalty_factor
-
-        # The reserve penalty is the cost of not meeting the reserve requirement. (USD/MWh)
-        self.spin_shortfall_penalty_factor: float = spin_shortfall_penalty_factor
-
-        # The energy storage system discharge shortfall penalty. (USD/MWh)
-        self.ess_discharge_shortfall_penalty_factor: float = (
-            ess_discharge_shortfall_penalty_factor
-        )
 
         #################
         # Complex attributes that will be defined in load_data
@@ -231,6 +207,167 @@ class SystemInput:
 
         # Short-lived cache used during load_data() to avoid reading CSVs multiple times
         self._csv_cache: dict[str, pd.DataFrame] = {}
+
+    @classmethod
+    def from_config(cls, config: SimulationConfig) -> "SystemInput":
+        """Construct a SystemInput directly from a SimulationConfig instance."""
+        return cls(
+            input_folder=config.input_folder,
+            model_name=config.model_name,
+            year=config.year,
+            sim_horizon=config.sim_horizon,
+            num_sim_days=config.num_sim_days,
+            use_spin_var=config.use_spin_var,
+            dc_opf=config.dc_opf,
+            use_nondispatch_status_var=config.use_nondispatch_status_var,
+            spin_reserve_factor=config.spin_reserve_factor,
+            spin_reserve_mw=config.spin_reserve_mw,
+            gen_loss_factor=config.gen_loss_factor,
+            line_loss_factor=config.line_loss_factor,
+            line_capacity_factor=config.line_capacity_factor,
+            load_shortfall_penalty_factor=config.load_shortfall_penalty_factor,
+            load_curtail_penalty_factor=config.load_curtail_penalty_factor,
+            spin_shortfall_penalty_factor=config.spin_shortfall_penalty_factor,
+            ess_discharge_shortfall_penalty_factor=config.ess_discharge_shortfall_penalty_factor,
+        )
+
+    # --- Backward-compatible config attribute shims ---
+
+    @property
+    def model_name(self) -> str:
+        return self.config.model_name
+
+    @model_name.setter
+    def model_name(self, value: str) -> None:
+        self.config.model_name = value
+
+    @property
+    def model_dir(self) -> str:
+        return self.config.model_dir
+
+    @property
+    def year(self) -> int:
+        return self.config.year
+
+    @year.setter
+    def year(self, value: int) -> None:
+        self.config.year = value
+
+    @property
+    def sim_horizon(self) -> int:
+        return self.config.sim_horizon
+
+    @sim_horizon.setter
+    def sim_horizon(self, value: int) -> None:
+        self.config.sim_horizon = value
+
+    @property
+    def num_sim_days(self) -> int:
+        return self.config.num_sim_days
+
+    @num_sim_days.setter
+    def num_sim_days(self, value: int) -> None:
+        self.config.num_sim_days = value
+
+    @property
+    def num_sim_hours(self) -> int:
+        return self.config.num_sim_hours
+
+    @property
+    def use_spin_var(self) -> bool:
+        return self.config.use_spin_var
+
+    @use_spin_var.setter
+    def use_spin_var(self, value: bool) -> None:
+        self.config.use_spin_var = value
+
+    @property
+    def use_nondispatch_status_var(self) -> bool:
+        return self.config.use_nondispatch_status_var
+
+    @use_nondispatch_status_var.setter
+    def use_nondispatch_status_var(self, value: bool) -> None:
+        self.config.use_nondispatch_status_var = value
+
+    @property
+    def dc_opf(self) -> str:
+        return self.config.dc_opf
+
+    @dc_opf.setter
+    def dc_opf(self, value: str) -> None:
+        self.config.dc_opf = value
+
+    @property
+    def spin_reserve_factor(self) -> float:
+        return self.config.spin_reserve_factor
+
+    @spin_reserve_factor.setter
+    def spin_reserve_factor(self, value: float) -> None:
+        self.config.spin_reserve_factor = value
+
+    @property
+    def spin_reserve_mw(self) -> float | None:
+        return self.config.spin_reserve_mw
+
+    @spin_reserve_mw.setter
+    def spin_reserve_mw(self, value: float | None) -> None:
+        self.config.spin_reserve_mw = value
+
+    @property
+    def gen_loss_factor(self) -> float:
+        return self.config.gen_loss_factor
+
+    @gen_loss_factor.setter
+    def gen_loss_factor(self, value: float) -> None:
+        self.config.gen_loss_factor = value
+
+    @property
+    def line_loss_factor(self) -> float:
+        return self.config.line_loss_factor
+
+    @line_loss_factor.setter
+    def line_loss_factor(self, value: float) -> None:
+        self.config.line_loss_factor = value
+
+    @property
+    def line_capacity_factor(self) -> float:
+        return self.config.line_capacity_factor
+
+    @line_capacity_factor.setter
+    def line_capacity_factor(self, value: float) -> None:
+        self.config.line_capacity_factor = value
+
+    @property
+    def load_shortfall_penalty_factor(self) -> float:
+        return self.config.load_shortfall_penalty_factor
+
+    @load_shortfall_penalty_factor.setter
+    def load_shortfall_penalty_factor(self, value: float) -> None:
+        self.config.load_shortfall_penalty_factor = value
+
+    @property
+    def load_curtail_penalty_factor(self) -> float:
+        return self.config.load_curtail_penalty_factor
+
+    @load_curtail_penalty_factor.setter
+    def load_curtail_penalty_factor(self, value: float) -> None:
+        self.config.load_curtail_penalty_factor = value
+
+    @property
+    def spin_shortfall_penalty_factor(self) -> float:
+        return self.config.spin_shortfall_penalty_factor
+
+    @spin_shortfall_penalty_factor.setter
+    def spin_shortfall_penalty_factor(self, value: float) -> None:
+        self.config.spin_shortfall_penalty_factor = value
+
+    @property
+    def ess_discharge_shortfall_penalty_factor(self) -> float:
+        return self.config.ess_discharge_shortfall_penalty_factor
+
+    @ess_discharge_shortfall_penalty_factor.setter
+    def ess_discharge_shortfall_penalty_factor(self, value: float) -> None:
+        self.config.ess_discharge_shortfall_penalty_factor = value
 
     def _load_timeseries_from_csv(
         self, filename: str, header_levels: int
@@ -866,13 +1003,9 @@ class SystemInput:
         Perform checks on the input data to ensure consistency and correctness.
         """
         ##################################
-        # Simulation horizon is a multiple of 24 and greater than 24
+        # Scalar configuration parameters
         ##################################
-
-        if self.sim_horizon < 24 or self.sim_horizon % 24 != 0:
-            raise ValueError(
-                "PowNet: Simulation horizon must be a multiple of 24 and greater than 24."
-            )
+        self.config.validate()
 
         ##################################
         # Nodes are connected to the grid
@@ -897,19 +1030,6 @@ class SystemInput:
                 raise ValueError(
                     f"PowNet: {node_type} must be connected to the grid: {set(getattr(self, nodes).values()) - self.nodes}"
                 )
-
-        ##################################
-        # Factors are between 0 and 1
-        ##################################
-
-        if not 0 <= self.spin_reserve_factor <= 1:
-            raise ValueError("PowNet: Spin reserve factor must be between 0 and 1.")
-        if not 0 <= self.gen_loss_factor <= 1:
-            raise ValueError("PowNet: Generation loss factor must be between 0 and 1.")
-        if not 0 <= self.line_loss_factor <= 1:
-            raise ValueError("PowNet: Line loss factor must be between 0 and 1.")
-        if not 0 <= self.line_capacity_factor <= 1:
-            raise ValueError("PowNet: Line capacity factor must be between 0 and 1.")
 
         ##################################
         # Timeseries have the correct length

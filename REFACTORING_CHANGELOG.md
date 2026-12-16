@@ -21,3 +21,12 @@ This document records the major design choices made while refactoring `SystemInp
 - **Vectorized `contract_costs` construction**: Replaced nested Python dict comprehension over `contract_costs_df` with `contract_costs_df.unstack().to_dict()`.
 - **Linear-time topology indexing**: Rewrote `_store_generators_by_node()` and `_store_edges_by_node()` from $O(|V|\cdot|G|)$ / $O(|V|\cdot|E|)$ nested loops to single-pass $O(|V|+|G|)$ / $O(|V|+|E|)$ dictionary population.
 - **Reuse precomputed aggregates**: Reused `self.total_demand` in `spin_requirement`, `check_data()`, and `print_summary()` instead of recomputing `self.demand.sum(axis=1)`, and computed `max_line_capacity` directly from `transmission["line_capacity"].max()`.
+
+---
+
+## Phase 2: Separate Concerns — Config, Validator, and Loader
+
+### 2.1 Extract `SimulationConfig` Dataclass
+- **New module `src/pownet/input_models.py`**: Introduced `SimulationConfig` dataclass encapsulating all 17 scalar modeling parameters (`input_folder`, `model_name`, `year`, `sim_horizon`, `num_sim_days`, `dc_opf`, reserve/loss/capacity factors, and penalty factors) plus computed properties (`model_dir`, `num_sim_hours`).
+- **Centralized scalar validation**: Consolidated `dc_opf`, `sim_horizon`, and `[0, 1]` factor bounds into `SimulationConfig.validate()`, invoked from `__post_init__()` and `SystemInput.check_data()` (removing duplicate checks).
+- **Backward compatibility**: Kept `SystemInput.__init__` signature unchanged, added `SystemInput.from_config(config)`, and exposed `@property` shims on `SystemInput` delegating to `self.config`.
