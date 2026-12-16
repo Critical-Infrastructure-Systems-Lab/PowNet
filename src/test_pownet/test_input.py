@@ -335,6 +335,31 @@ class TestSystemInput(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "failed with 2 errors"):
                 inputs.check_data()
 
+    def test_domain_dataclasses_and_property_shims_stay_in_sync(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._create_minimal_model(tmpdir, with_ess=True, with_weekly_hydro=True)
+            inputs = SystemInput(
+                input_folder=tmpdir,
+                model_name="tiny",
+                year=2020,
+                sim_horizon=24,
+                num_sim_days=1,
+            )
+            inputs.load_and_check_data()
+
+            # Sub-models and legacy flat attributes reference the same data
+            self.assertEqual(inputs.thermal.units, ["T1"])
+            self.assertIs(inputs.thermal_units, inputs.thermal.units)
+            self.assertEqual(inputs.storage.units, ["E1"])
+            self.assertIs(inputs.storage_units, inputs.storage.units)
+            self.assertEqual(inputs.demand_data.max_demand_node, "NodeA")
+            self.assertEqual(inputs.nondispatch["solar"].units, ["S1"])
+            self.assertIs(inputs.solar_capacity, inputs.nondispatch["solar"].capacity)
+            self.assertEqual(inputs.network.max_line_capacity, 600.0)
+            self.assertEqual(
+                inputs.contracts.all_unit_contracts(), inputs.get_unit_contracts()
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,17 +4,55 @@ from datetime import datetime
 import logging
 import textwrap
 
-import gurobipy as gp
 import pandas as pd
 
 from .input_loader import CsvInputLoader, NONDISPATCH_SPECS
-from .input_models import SimulationConfig
+from .input_models import (
+    ContractData,
+    DemandData,
+    NetworkData,
+    NondispatchGroup,
+    SimulationConfig,
+    StorageData,
+    ThermalData,
+)
 from .input_validator import InputValidator
 
 logger = logging.getLogger(__name__)
 
 
+def _proxy(container: str, attr: str, readonly: bool = False) -> property:
+    """Create a backward-compatible property delegating to a sub-model field."""
+    fget = lambda self: getattr(getattr(self, container), attr)
+    if readonly:
+        return property(fget=fget)
+    fset = lambda self, value: setattr(getattr(self, container), attr, value)
+    return property(fget=fget, fset=fset)
+
+
+def _nd_proxy(unit_type: str, attr: str) -> property:
+    """Create a backward-compatible property delegating to self.nondispatch[unit_type]."""
+    return property(
+        fget=lambda self: getattr(self.nondispatch[unit_type], attr),
+        fset=lambda self, value: setattr(self.nondispatch[unit_type], attr, value),
+    )
+
+
 class SystemInput:
+    """Facade composing PowNet's configuration and domain input dataclasses.
+
+    Domain data is grouped into structured sub-models:
+    - ``config`` (:class:`SimulationConfig`)
+    - ``thermal`` (:class:`ThermalData`)
+    - ``storage`` (:class:`StorageData`)
+    - ``demand_data`` (:class:`DemandData`)
+    - ``nondispatch`` (``dict[str, NondispatchGroup]``)
+    - ``network`` (:class:`NetworkData`)
+    - ``contracts`` (:class:`ContractData`)
+
+    Legacy flat attributes are preserved as property shims for backward compatibility.
+    """
+
     def __init__(
         self,
         input_folder: str,
@@ -35,28 +73,6 @@ class SystemInput:
         spin_shortfall_penalty_factor: float = 900,
         ess_discharge_shortfall_penalty_factor: float = 900,
     ) -> None:
-        """This class reads the input data for the power system model.
-
-        Args:
-            input_folder (str): Path to the folder containing the input data.
-            model_name (str): Name of the model.
-            year (int): Year of the simulation.
-            sim_horizon (int): Simulation horizon in hours.
-            num_sim_days (int): Number of days in the simulation. Default is 365.
-            use_spin_var (bool): Whether to use spin reserve variable. Default is True.
-            use_nondispatch_status_var (bool): Whether to use nondispatch status variable. Default is False.
-            dc_opf (str): DC OPF formulation. Can be "kirchhoff" or "voltage_angle". Default is "kirchhoff".
-            spin_reserve_factor (float): Spin reserve factor. Default is 0.15.
-            spin_reserve_mw (float): Spin reserve in MW. Default is None.
-            gen_loss_factor (float): Generator loss factor. Default is 0.01.
-            line_loss_factor (float): Line loss factor. Default is 0.0001.
-            line_capacity_factor (float): Line capacity factor. Default is 0.9.
-            load_shortfall_penalty_factor (float): Load shortfall penalty factor. Default is 1000.
-            load_curtail_penalty_factor (float): Load curtail penalty factor. Default is 1000.
-            spin_shortfall_penalty_factor (float): Spin shortfall penalty factor. Default is 900.
-            ess_discharge_shortfall_penalty_factor (float): ESS discharge shortfall penalty factor. Default is 900.
-        """
-
         self.config: SimulationConfig = SimulationConfig(
             input_folder=input_folder,
             model_name=model_name,
@@ -77,130 +93,21 @@ class SystemInput:
             ess_discharge_shortfall_penalty_factor=ess_discharge_shortfall_penalty_factor,
         )
 
-        # The timestamp is used to create a unique folder for the model
+        # Unique run identifier
         self.timestamp: str = datetime.now().strftime("%Y%m%d_%H%M")
         self.model_id: str = f"{self.timestamp}_{self.model_name}_{self.sim_horizon}"
 
-        #################
-        # Complex attributes that will be defined in load_data
-        #################
+        # Composed domain data models (populated by CsvInputLoader)
+        self.thermal: ThermalData = ThermalData()
+        self.storage: StorageData = StorageData()
+        self.demand_data: DemandData = DemandData()
+        self.nondispatch: dict[str, NondispatchGroup] = {
+            spec.unit_type: NondispatchGroup() for spec in NONDISPATCH_SPECS
+        }
+        self.network: NetworkData = NetworkData()
+        self.contracts: ContractData = ContractData()
 
-        # Thermal units
-        self.thermal_unit_node: dict[str, str] = {}
-
-        self.thermal_fixed_cost: dict[str, float] = {}
-        self.thermal_opex: dict[str, float] = {}
-        self.thermal_startup_cost: dict[str, float] = {}
-        self.thermal_heat_rate: dict[str, float] = {}
-
-        self.thermal_rated_capacity: dict[str, float] = {}
-        self.thermal_derated_capacity: pd.DataFrame = pd.DataFrame()
-        self.thermal_min_capacity: dict[str, float] = {}
-
-        self.TD: dict[str, int] = {}
-        self.TU: dict[str, int] = {}
-        self.SD: dict[str, float] = {}
-        self.SU: dict[str, float] = {}
-        self.RD: dict[str, float] = {}
-        self.RU: dict[str, float] = {}
-
-        # Energy storage
-        self.ess_unit_attach: dict[str, str] = {}
-        self.ess_attach_unit: dict[str, list[str]] = {}
-
-        self.ess_hydro_units: dict[str, list[str]] = {}
-        self.ess_daily_hydro_units: dict[str, list[str]] = {}
-        self.ess_weekly_hydro_units: dict[str, list[str]] = {}
-        self.ess_solar_units: dict[str, list[str]] = {}
-        self.ess_wind_units: dict[str, list[str]] = {}
-        self.ess_thermal_units: dict[str, list[str]] = {}
-        self.ess_substation_units: dict[str, list[str]] = {}
-
-        self.ess_max_charge: dict[str, float] = {}
-        self.ess_max_discharge: dict[str, float] = {}
-        self.ess_max_capacity: dict[str, float] = {}
-        self.ess_min_capacity: dict[str, float] = {}
-        self.ess_charge_efficiency: dict[str, float] = {}
-        self.ess_discharge_efficiency: dict[str, float] = {}
-        self.ess_self_discharge_rate: dict[str, float] = {}
-        self.ess_derated_capacity: pd.DataFrame = pd.DataFrame()
-
-        # Demand
-        self.demand: pd.DataFrame = pd.DataFrame()
-        self.total_demand: pd.Series = pd.Series()
-        self.demand_nodes: list[str] = []
-        self.max_demand_node: str = ""
-
-        # Hydropower (hourly and daily timeseries)
-        self.hydro_contracted_capacity: dict[str, float] = {}
-        self.hydro_capacity: pd.DataFrame = pd.DataFrame()
-        self.hydro_min_capacity: pd.DataFrame = pd.DataFrame()
-        self.hydro_max_capacity: dict[str, float] = {}
-        self.hydro_unit_node: dict[str, str] = {}
-        self.daily_hydro_capacity: pd.DataFrame = pd.DataFrame()
-        self.daily_hydro_unit_node: dict[str, str] = {}
-        self.weekly_hydro_capacity: pd.DataFrame = pd.DataFrame()
-        self.weekly_hydro_unit_node: dict[str, str] = {}
-
-        self.solar_contracted_capacity: dict[str, float] = {}
-        self.solar_capacity: pd.DataFrame = pd.DataFrame()
-        self.solar_max_capacity: dict[str, float] = {}
-        self.solar_unit_node: dict[str, str] = {}
-
-        self.wind_contracted_capacity: dict[str, float] = {}
-        self.wind_capacity: pd.DataFrame = pd.DataFrame()
-        self.wind_max_capacity: dict[str, float] = {}
-        self.wind_unit_node: dict[str, str] = {}
-
-        self.import_contracted_capacity: dict[str, float] = {}
-        self.import_capacity: pd.DataFrame = pd.DataFrame()
-        self.import_max_capacity: dict[str, float] = {}
-        self.import_unit_node: dict[str, str] = {}
-
-        self.edges: gp.tuplelist = gp.tuplelist()
-        self.line_capacity: pd.DataFrame = pd.DataFrame()
-        self.rated_line_capacities: dict[tuple[str, str], int] = {}
-        self.line_locations: pd.DataFrame = pd.DataFrame()
-        self.susceptance: pd.DataFrame = pd.DataFrame()
-        self.cycle_map: dict = {}
-
-        self.max_line_capacity: int = 0
-        self.spin_requirement: pd.Series = pd.Series()
-
-        self.fuelmap: dict[str, str] = {}  # Maps each unit to its fuel type
-
-        # Maps a unit to its contracted price
-        self.fuel_contracts: dict[str, str] = {}
-        self.nondispatch_contracts: dict[str, str] = {}
-        self.ess_contracts: dict[str, str] = {}
-        # Contract costs are dicts of (contract, timestep) -> cost_per_mw
-        self.contract_costs: dict[tuple[str, int], float] = {}
-
-        # List of units
-        self.thermal_units: list[str] = []
-        self.thermal_must_take_units: list[str] = []
-
-        self.hydro_units: list[str] = []
-        self.solar_units: list[str] = []
-        self.wind_units: list[str] = []
-        self.import_units: list[str] = []
         self.all_generators: set[str] = set()
-
-        self.storage_units: list = []
-
-        self.hydro_must_take_units: list[str] = []
-        self.daily_hydro_must_take_units: list[str] = []
-        self.weekly_hydro_must_take_units: list[str] = []
-        self.solar_must_take_units: list[str] = []
-        self.wind_must_take_units: list[str] = []
-        self.import_must_take_units: list[str] = []
-
-        # Generators by node
-        self.node_generator: dict[str, list[str]] = {}
-
-        # Edges by node
-        self.nodes: set[str] = set(["b1"])  # Will get overwritten by the actual nodes
-        self.node_edge: dict[str, list[str]] = {}
 
     @classmethod
     def from_config(cls, config: SimulationConfig) -> "SystemInput":
@@ -225,143 +132,129 @@ class SystemInput:
             ess_discharge_shortfall_penalty_factor=config.ess_discharge_shortfall_penalty_factor,
         )
 
-    # --- Backward-compatible config attribute shims ---
+    # --- Backward-compatible config shims ---
+    model_name = _proxy("config", "model_name")
+    model_dir = _proxy("config", "model_dir", readonly=True)
+    year = _proxy("config", "year")
+    sim_horizon = _proxy("config", "sim_horizon")
+    num_sim_days = _proxy("config", "num_sim_days")
+    num_sim_hours = _proxy("config", "num_sim_hours", readonly=True)
+    use_spin_var = _proxy("config", "use_spin_var")
+    use_nondispatch_status_var = _proxy("config", "use_nondispatch_status_var")
+    dc_opf = _proxy("config", "dc_opf")
+    spin_reserve_factor = _proxy("config", "spin_reserve_factor")
+    spin_reserve_mw = _proxy("config", "spin_reserve_mw")
+    gen_loss_factor = _proxy("config", "gen_loss_factor")
+    line_loss_factor = _proxy("config", "line_loss_factor")
+    line_capacity_factor = _proxy("config", "line_capacity_factor")
+    load_shortfall_penalty_factor = _proxy("config", "load_shortfall_penalty_factor")
+    load_curtail_penalty_factor = _proxy("config", "load_curtail_penalty_factor")
+    spin_shortfall_penalty_factor = _proxy("config", "spin_shortfall_penalty_factor")
+    ess_discharge_shortfall_penalty_factor = _proxy(
+        "config", "ess_discharge_shortfall_penalty_factor"
+    )
 
-    @property
-    def model_name(self) -> str:
-        return self.config.model_name
+    # --- Backward-compatible thermal shims ---
+    thermal_unit_node = _proxy("thermal", "unit_node")
+    thermal_fixed_cost = _proxy("thermal", "fixed_cost")
+    thermal_opex = _proxy("thermal", "opex")
+    thermal_startup_cost = _proxy("thermal", "startup_cost")
+    thermal_heat_rate = _proxy("thermal", "heat_rate")
+    thermal_rated_capacity = _proxy("thermal", "rated_capacity")
+    thermal_derated_capacity = _proxy("thermal", "derated_capacity")
+    thermal_min_capacity = _proxy("thermal", "min_capacity")
+    TD = _proxy("thermal", "TD")
+    TU = _proxy("thermal", "TU")
+    SD = _proxy("thermal", "SD")
+    SU = _proxy("thermal", "SU")
+    RD = _proxy("thermal", "RD")
+    RU = _proxy("thermal", "RU")
+    thermal_units = _proxy("thermal", "units")
+    thermal_must_take_units = _proxy("thermal", "must_take_units")
 
-    @model_name.setter
-    def model_name(self, value: str) -> None:
-        self.config.model_name = value
+    # --- Backward-compatible energy storage shims ---
+    ess_unit_attach = _proxy("storage", "unit_attach")
+    ess_attach_unit = _proxy("storage", "attach_unit")
+    ess_hydro_units = _proxy("storage", "hydro_units")
+    ess_daily_hydro_units = _proxy("storage", "daily_hydro_units")
+    ess_weekly_hydro_units = _proxy("storage", "weekly_hydro_units")
+    ess_solar_units = _proxy("storage", "solar_units")
+    ess_wind_units = _proxy("storage", "wind_units")
+    ess_thermal_units = _proxy("storage", "thermal_units")
+    ess_substation_units = _proxy("storage", "substation_units")
+    ess_max_charge = _proxy("storage", "max_charge")
+    ess_max_discharge = _proxy("storage", "max_discharge")
+    ess_max_capacity = _proxy("storage", "max_capacity")
+    ess_min_capacity = _proxy("storage", "min_capacity")
+    ess_charge_efficiency = _proxy("storage", "charge_efficiency")
+    ess_discharge_efficiency = _proxy("storage", "discharge_efficiency")
+    ess_self_discharge_rate = _proxy("storage", "self_discharge_rate")
+    ess_derated_capacity = _proxy("storage", "derated_capacity")
+    storage_units = _proxy("storage", "units")
 
-    @property
-    def model_dir(self) -> str:
-        return self.config.model_dir
+    # --- Backward-compatible demand shims ---
+    demand = _proxy("demand_data", "demand")
+    total_demand = _proxy("demand_data", "total_demand")
+    demand_nodes = _proxy("demand_data", "demand_nodes")
+    max_demand_node = _proxy("demand_data", "max_demand_node")
+    spin_requirement = _proxy("demand_data", "spin_requirement")
 
-    @property
-    def year(self) -> int:
-        return self.config.year
+    # --- Backward-compatible non-dispatchable shims ---
+    hydro_contracted_capacity = _nd_proxy("hydro", "contracted_capacity")
+    hydro_capacity = _nd_proxy("hydro", "capacity")
+    hydro_min_capacity = _nd_proxy("hydro", "min_capacity")
+    hydro_max_capacity = _nd_proxy("hydro", "max_capacity")
+    hydro_unit_node = _nd_proxy("hydro", "unit_node")
+    hydro_units = _nd_proxy("hydro", "units")
+    hydro_must_take_units = _nd_proxy("hydro", "must_take_units")
 
-    @year.setter
-    def year(self, value: int) -> None:
-        self.config.year = value
+    daily_hydro_capacity = _nd_proxy("daily_hydro", "capacity")
+    daily_hydro_unit_node = _nd_proxy("daily_hydro", "unit_node")
+    daily_hydro_must_take_units = _nd_proxy("daily_hydro", "must_take_units")
 
-    @property
-    def sim_horizon(self) -> int:
-        return self.config.sim_horizon
+    weekly_hydro_capacity = _nd_proxy("weekly_hydro", "capacity")
+    weekly_hydro_unit_node = _nd_proxy("weekly_hydro", "unit_node")
+    weekly_hydro_must_take_units = _nd_proxy("weekly_hydro", "must_take_units")
 
-    @sim_horizon.setter
-    def sim_horizon(self, value: int) -> None:
-        self.config.sim_horizon = value
+    solar_contracted_capacity = _nd_proxy("solar", "contracted_capacity")
+    solar_capacity = _nd_proxy("solar", "capacity")
+    solar_max_capacity = _nd_proxy("solar", "max_capacity")
+    solar_unit_node = _nd_proxy("solar", "unit_node")
+    solar_units = _nd_proxy("solar", "units")
+    solar_must_take_units = _nd_proxy("solar", "must_take_units")
 
-    @property
-    def num_sim_days(self) -> int:
-        return self.config.num_sim_days
+    wind_contracted_capacity = _nd_proxy("wind", "contracted_capacity")
+    wind_capacity = _nd_proxy("wind", "capacity")
+    wind_max_capacity = _nd_proxy("wind", "max_capacity")
+    wind_unit_node = _nd_proxy("wind", "unit_node")
+    wind_units = _nd_proxy("wind", "units")
+    wind_must_take_units = _nd_proxy("wind", "must_take_units")
 
-    @num_sim_days.setter
-    def num_sim_days(self, value: int) -> None:
-        self.config.num_sim_days = value
+    import_contracted_capacity = _nd_proxy("import", "contracted_capacity")
+    import_capacity = _nd_proxy("import", "capacity")
+    import_max_capacity = _nd_proxy("import", "max_capacity")
+    import_unit_node = _nd_proxy("import", "unit_node")
+    import_units = _nd_proxy("import", "units")
+    import_must_take_units = _nd_proxy("import", "must_take_units")
 
-    @property
-    def num_sim_hours(self) -> int:
-        return self.config.num_sim_hours
+    # --- Backward-compatible network shims ---
+    nodes = _proxy("network", "nodes")
+    edges = _proxy("network", "edges")
+    line_capacity = _proxy("network", "line_capacity")
+    rated_line_capacities = _proxy("network", "rated_line_capacities")
+    line_locations = _proxy("network", "line_locations")
+    susceptance = _proxy("network", "susceptance")
+    cycle_map = _proxy("network", "cycle_map")
+    max_line_capacity = _proxy("network", "max_line_capacity")
+    node_generator = _proxy("network", "node_generator")
+    node_edge = _proxy("network", "node_edge")
 
-    @property
-    def use_spin_var(self) -> bool:
-        return self.config.use_spin_var
-
-    @use_spin_var.setter
-    def use_spin_var(self, value: bool) -> None:
-        self.config.use_spin_var = value
-
-    @property
-    def use_nondispatch_status_var(self) -> bool:
-        return self.config.use_nondispatch_status_var
-
-    @use_nondispatch_status_var.setter
-    def use_nondispatch_status_var(self, value: bool) -> None:
-        self.config.use_nondispatch_status_var = value
-
-    @property
-    def dc_opf(self) -> str:
-        return self.config.dc_opf
-
-    @dc_opf.setter
-    def dc_opf(self, value: str) -> None:
-        self.config.dc_opf = value
-
-    @property
-    def spin_reserve_factor(self) -> float:
-        return self.config.spin_reserve_factor
-
-    @spin_reserve_factor.setter
-    def spin_reserve_factor(self, value: float) -> None:
-        self.config.spin_reserve_factor = value
-
-    @property
-    def spin_reserve_mw(self) -> float | None:
-        return self.config.spin_reserve_mw
-
-    @spin_reserve_mw.setter
-    def spin_reserve_mw(self, value: float | None) -> None:
-        self.config.spin_reserve_mw = value
-
-    @property
-    def gen_loss_factor(self) -> float:
-        return self.config.gen_loss_factor
-
-    @gen_loss_factor.setter
-    def gen_loss_factor(self, value: float) -> None:
-        self.config.gen_loss_factor = value
-
-    @property
-    def line_loss_factor(self) -> float:
-        return self.config.line_loss_factor
-
-    @line_loss_factor.setter
-    def line_loss_factor(self, value: float) -> None:
-        self.config.line_loss_factor = value
-
-    @property
-    def line_capacity_factor(self) -> float:
-        return self.config.line_capacity_factor
-
-    @line_capacity_factor.setter
-    def line_capacity_factor(self, value: float) -> None:
-        self.config.line_capacity_factor = value
-
-    @property
-    def load_shortfall_penalty_factor(self) -> float:
-        return self.config.load_shortfall_penalty_factor
-
-    @load_shortfall_penalty_factor.setter
-    def load_shortfall_penalty_factor(self, value: float) -> None:
-        self.config.load_shortfall_penalty_factor = value
-
-    @property
-    def load_curtail_penalty_factor(self) -> float:
-        return self.config.load_curtail_penalty_factor
-
-    @load_curtail_penalty_factor.setter
-    def load_curtail_penalty_factor(self, value: float) -> None:
-        self.config.load_curtail_penalty_factor = value
-
-    @property
-    def spin_shortfall_penalty_factor(self) -> float:
-        return self.config.spin_shortfall_penalty_factor
-
-    @spin_shortfall_penalty_factor.setter
-    def spin_shortfall_penalty_factor(self, value: float) -> None:
-        self.config.spin_shortfall_penalty_factor = value
-
-    @property
-    def ess_discharge_shortfall_penalty_factor(self) -> float:
-        return self.config.ess_discharge_shortfall_penalty_factor
-
-    @ess_discharge_shortfall_penalty_factor.setter
-    def ess_discharge_shortfall_penalty_factor(self, value: float) -> None:
-        self.config.ess_discharge_shortfall_penalty_factor = value
+    # --- Backward-compatible contract shims ---
+    fuelmap = _proxy("contracts", "fuelmap")
+    fuel_contracts = _proxy("contracts", "fuel_contracts")
+    nondispatch_contracts = _proxy("contracts", "nondispatch_contracts")
+    ess_contracts = _proxy("contracts", "ess_contracts")
+    contract_costs = _proxy("contracts", "contract_costs")
 
     def load_thermal_unit_params(self):
         """Load the techno-economic parameters of thermal units from thermal_unit.csv."""
@@ -378,9 +271,7 @@ class SystemInput:
         CsvInputLoader(self.model_dir).load_into(self)
 
     def check_data(self):
-        """
-        Perform checks on the input data to ensure consistency and correctness.
-        """
+        """Perform checks on the input data to ensure consistency and correctness."""
         InputValidator.validate(self)
 
     def print_summary(self):
@@ -438,45 +329,29 @@ class SystemInput:
         self.print_summary()
 
     def update_capacity(self, capacity_df: pd.DataFrame, unit_type: str) -> None:
-        """Update a capacity timeseries of a given unit type (hydro, solar, wind, and import).
-
-        Args:
-            capacity_df: The new capacity timeseries.
-            unit_type: The type of the unit (hydro, solar, wind, import).
-
-        Raises:
-            ValueError: If the given unit type is not supported.
-            ValueError: If the length of the timeseries does not match the existing capacity timeseries.
-            ValueError: If the timeseries does not contain all units of the given type.
-        """
-
-        allowed_unit_types = {spec.unit_type for spec in NONDISPATCH_SPECS}
-        if unit_type not in allowed_unit_types:
+        """Update a capacity timeseries of a given unit type."""
+        if unit_type not in self.nondispatch:
             raise ValueError(f"Given unit type: {unit_type} not supported.")
 
-        current_capacity = getattr(self, f"{unit_type}_capacity")
+        group = self.nondispatch[unit_type]
+        current_capacity = group.capacity
 
         if len(capacity_df) != len(current_capacity):
             raise ValueError(
                 f"PowNet: The length of the {unit_type} timeseries must remain the same."
             )
 
-        # Check that index matches
         if not capacity_df.index.equals(current_capacity.index):
             raise ValueError(
                 f"PowNet: The index of the {unit_type} timeseries must remain the same."
             )
 
-        # Check that all units are present
         if set(capacity_df.columns) != set(current_capacity.columns):
             raise ValueError(
                 "PowNet: Unit names in the capacity timeseries must remain the same."
             )
-        # Save a copy to prevent unintended changes
-        setattr(self, f"{unit_type}_capacity", capacity_df.copy())
+
+        group.capacity = capacity_df.copy()
 
     def get_unit_contracts(self) -> dict[str, str]:
-        all_contracts = self.fuel_contracts.copy()
-        all_contracts.update(self.nondispatch_contracts)
-        all_contracts.update(self.ess_contracts)
-        return all_contracts
+        return self.contracts.all_unit_contracts()

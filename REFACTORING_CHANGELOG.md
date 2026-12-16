@@ -40,3 +40,12 @@ This document records the major design choices made while refactoring `SystemInp
 - **New module `src/pownet/input_loader.py`**: Extracted all CSV/JSON reading and parsing logic (~600 lines) from `SystemInput` into `CsvInputLoader`, keeping `SystemInput.load_data()`, `load_thermal_unit_params()`, and `load_ess_params()` as thin delegates.
 - **Declarative `NONDISPATCH_SPECS` registry**: Replaced repetitive per-unit-type loading blocks for `hydro`, `daily_hydro`, `weekly_hydro`, `solar`, `wind`, and `import` with a single `NONDISPATCH_SPECS` table used across capacity loading, `must_take` extraction, contracted capacity grouping, topology indexing, and `update_capacity()`.
 - **Clean loader-scoped caching**: Moved `_csv_cache` into `CsvInputLoader` so `SystemInput` holds no I/O state.
+
+---
+
+## Phase 3: Domain Dataclasses with Backward-Compatible Shims
+
+### 3.1 Compose Domain Sub-Models inside `SystemInput`
+- **Structured domain dataclasses in `src/pownet/input_models.py`**: Added `ThermalData`, `StorageData`, `DemandData`, `NondispatchGroup`, `NetworkData`, and `ContractData`.
+- **Composed `SystemInput` facade**: Replaced ~80 flat instance attributes on `SystemInput` with 7 typed sub-models (`config`, `thermal`, `storage`, `demand_data`, `nondispatch`, `network`, `contracts`).
+- **Zero-breakage migration**: Exposed backward-compatible `property` shims via `_proxy` / `_nd_proxy` so all existing builders, constraints, and tests continue to work identically while new code and unit tests can target individual sub-models directly.

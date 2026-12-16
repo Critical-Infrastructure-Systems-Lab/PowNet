@@ -1,7 +1,10 @@
 """input_models.py: Typed configuration and domain data models for SystemInput."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import os
+
+import gurobipy as gp
+import pandas as pd
 
 
 VALID_DC_OPF_MODES = ("kirchhoff", "voltage_angle")
@@ -61,3 +64,113 @@ class SimulationConfig:
         for label, value in factor_checks:
             if not 0 <= value <= 1:
                 raise ValueError(f"PowNet: {label} must be between 0 and 1.")
+
+
+@dataclass
+class ThermalData:
+    """Techno-economic parameters and capacities for thermal generators."""
+
+    unit_node: dict[str, str] = field(default_factory=dict)
+    fixed_cost: dict[str, float] = field(default_factory=dict)
+    opex: dict[str, float] = field(default_factory=dict)
+    startup_cost: dict[str, float] = field(default_factory=dict)
+    heat_rate: dict[str, float] = field(default_factory=dict)
+
+    rated_capacity: dict[str, float] = field(default_factory=dict)
+    derated_capacity: pd.DataFrame = field(default_factory=pd.DataFrame)
+    min_capacity: dict[str, float] = field(default_factory=dict)
+
+    TD: dict[str, int] = field(default_factory=dict)
+    TU: dict[str, int] = field(default_factory=dict)
+    SD: dict[str, float] = field(default_factory=dict)
+    SU: dict[str, float] = field(default_factory=dict)
+    RD: dict[str, float] = field(default_factory=dict)
+    RU: dict[str, float] = field(default_factory=dict)
+
+    units: list[str] = field(default_factory=list)
+    must_take_units: list[str] = field(default_factory=list)
+
+
+@dataclass
+class StorageData:
+    """Parameters, capacities, and attachment mappings for energy storage systems."""
+
+    unit_attach: dict[str, str] = field(default_factory=dict)
+    attach_unit: dict[str, list[str]] = field(default_factory=dict)
+
+    hydro_units: dict[str, list[str]] = field(default_factory=dict)
+    daily_hydro_units: dict[str, list[str]] = field(default_factory=dict)
+    weekly_hydro_units: dict[str, list[str]] = field(default_factory=dict)
+    solar_units: dict[str, list[str]] = field(default_factory=dict)
+    wind_units: dict[str, list[str]] = field(default_factory=dict)
+    thermal_units: dict[str, list[str]] = field(default_factory=dict)
+    substation_units: dict[str, list[str]] = field(default_factory=dict)
+
+    max_charge: dict[str, float] = field(default_factory=dict)
+    max_discharge: dict[str, float] = field(default_factory=dict)
+    max_capacity: dict[str, float] = field(default_factory=dict)
+    min_capacity: dict[str, float] = field(default_factory=dict)
+    charge_efficiency: dict[str, float] = field(default_factory=dict)
+    discharge_efficiency: dict[str, float] = field(default_factory=dict)
+    self_discharge_rate: dict[str, float] = field(default_factory=dict)
+    derated_capacity: pd.DataFrame = field(default_factory=pd.DataFrame)
+
+    units: list[str] = field(default_factory=list)
+
+
+@dataclass
+class DemandData:
+    """Demand timeseries and system-wide reserve requirements."""
+
+    demand: pd.DataFrame = field(default_factory=pd.DataFrame)
+    total_demand: pd.Series = field(default_factory=pd.Series)
+    demand_nodes: list[str] = field(default_factory=list)
+    max_demand_node: str = ""
+    spin_requirement: pd.Series = field(default_factory=pd.Series)
+
+
+@dataclass
+class NondispatchGroup:
+    """Capacity timeseries and metadata for one non-dispatchable generator type."""
+
+    capacity: pd.DataFrame = field(default_factory=pd.DataFrame)
+    min_capacity: pd.DataFrame = field(default_factory=pd.DataFrame)
+    unit_node: dict[str, str] = field(default_factory=dict)
+    max_capacity: dict[str, float] = field(default_factory=dict)
+    contracted_capacity: dict[str, float] = field(default_factory=dict)
+    must_take_units: list[str] = field(default_factory=list)
+    units: list[str] = field(default_factory=list)
+
+
+@dataclass
+class NetworkData:
+    """Transmission topology, line parameters, and node adjacency maps."""
+
+    nodes: set[str] = field(default_factory=lambda: {"b1"})
+    edges: gp.tuplelist = field(default_factory=gp.tuplelist)
+    line_capacity: pd.DataFrame = field(default_factory=pd.DataFrame)
+    rated_line_capacities: dict[tuple[str, str], float] = field(default_factory=dict)
+    line_locations: pd.DataFrame = field(default_factory=pd.DataFrame)
+    susceptance: pd.DataFrame = field(default_factory=pd.DataFrame)
+    cycle_map: dict = field(default_factory=dict)
+    max_line_capacity: float = 0
+    node_generator: dict[str, list[str]] = field(default_factory=dict)
+    node_edge: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+
+
+@dataclass
+class ContractData:
+    """Fuel-type mapping, unit contracts, and hourly contract prices."""
+
+    fuelmap: dict[str, str] = field(default_factory=dict)
+    fuel_contracts: dict[str, str] = field(default_factory=dict)
+    nondispatch_contracts: dict[str, str] = field(default_factory=dict)
+    ess_contracts: dict[str, str] = field(default_factory=dict)
+    contract_costs: dict[tuple[str, int], float] = field(default_factory=dict)
+
+    def all_unit_contracts(self) -> dict[str, str]:
+        """Return a combined mapping of every unit to its contract name."""
+        all_contracts = self.fuel_contracts.copy()
+        all_contracts.update(self.nondispatch_contracts)
+        all_contracts.update(self.ess_contracts)
+        return all_contracts
