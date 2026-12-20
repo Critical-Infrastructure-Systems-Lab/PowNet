@@ -1,6 +1,7 @@
 """thermal_unit.py: Thermal unit builder."""
 
 from .basebuilder import ComponentBuilder
+from .registry import VariableRegistry
 
 import gurobipy as gp
 import pandas as pd
@@ -48,8 +49,13 @@ class ThermalUnitBuilder(ComponentBuilder):
 
     """
 
-    def __init__(self, model: gp.Model, inputs: SystemInput) -> None:
-        super().__init__(model, inputs)
+    def __init__(
+        self,
+        model: gp.Model,
+        inputs: SystemInput,
+        registry: VariableRegistry | None = None,
+    ) -> None:
+        super().__init__(model, inputs, registry)
         self.thermal_units: list[str] = inputs.thermal_units
 
         self.thermal_rated_capacity: dict[str, float] = inputs.thermal_rated_capacity
@@ -144,6 +150,15 @@ class ThermalUnitBuilder(ComponentBuilder):
                 name="spin",
             )
 
+        # Publish shared thermal variables to registry
+        self.registry.pthermal = self.pthermal
+        self.registry.vpower = self.vpower
+        self.registry.vpowerbar = self.vpowerbar
+        self.registry.status = self.status
+        self.registry.startup = self.startup
+        self.registry.shutdown = self.shutdown
+        self.registry.spin = self.spin
+
     def get_fixed_objective_terms(self) -> gp.LinExpr:
         """
         Get the fixed objective terms for the thermal units. This includes
@@ -198,7 +213,7 @@ class ThermalUnitBuilder(ComponentBuilder):
         self.thermal_opex_expr = self.pthermal.prod(thermal_opex_coeffs)
         return self.thermal_opex_expr
 
-    def add_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
+    def add_constraints(self, step_k: int, init_conds: dict) -> None:
         """Add constraints to the model.
 
         Args:
@@ -409,7 +424,7 @@ class ThermalUnitBuilder(ComponentBuilder):
                 hours_per_step=self.hours_per_step,
             )
 
-    def update_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
+    def update_constraints(self, step_k: int, init_conds: dict) -> None:
         """Update time-dependent constraints:
         - c_link_uvw_init: initial_u is from the previous iteration
         - c_link_pu_upper: thermal_derated_capacity is a timeseries

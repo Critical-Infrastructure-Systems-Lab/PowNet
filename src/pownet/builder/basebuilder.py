@@ -5,6 +5,7 @@ from abc import ABC, abstractmethod
 import gurobipy as gp
 
 from ..input import SystemInput
+from .registry import VariableRegistry
 
 
 class ComponentBuilder(ABC):
@@ -15,9 +16,17 @@ class ComponentBuilder(ABC):
     creating a model, adding variables, constraints, and objectives to the model.
     """
 
-    def __init__(self, model: gp.Model, inputs: SystemInput):
+    def __init__(
+        self,
+        model: gp.Model,
+        inputs: SystemInput,
+        registry: VariableRegistry | None = None,
+    ):
         self.model = model
         self.inputs = inputs
+        self.registry: VariableRegistry = (
+            registry if registry is not None else VariableRegistry()
+        )
         self.sim_horizon = inputs.sim_horizon
         self.hours_per_step = inputs.hours_per_step
         self.timesteps = range(1, self.inputs.sim_horizon + 1)
@@ -31,11 +40,11 @@ class ComponentBuilder(ABC):
         pass
 
     @abstractmethod
-    def get_variable_objective_terms(self, step_k: int, **kwargs) -> gp.LinExpr:
+    def get_variable_objective_terms(self, step_k: int) -> gp.LinExpr:
         pass
 
     @abstractmethod
-    def add_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
+    def add_constraints(self, step_k: int, init_conds: dict) -> None:
         pass
 
     @abstractmethod
@@ -43,7 +52,7 @@ class ComponentBuilder(ABC):
         pass
 
     @abstractmethod
-    def update_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
+    def update_constraints(self, step_k: int, init_conds: dict) -> None:
         pass
 
     @abstractmethod

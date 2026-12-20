@@ -1,6 +1,7 @@
 """hydro.py: Hydro unit builder. This includes hourly, daily, and weekly constraints for hydro units."""
 
 from .basebuilder import ComponentBuilder
+from .registry import VariableRegistry
 
 import gurobipy as gp
 
@@ -39,8 +40,13 @@ class HydroUnitBuilder(ComponentBuilder):
 
     """
 
-    def __init__(self, model: gp.Model, inputs: SystemInput):
-        super().__init__(model, inputs)
+    def __init__(
+        self,
+        model: gp.Model,
+        inputs: SystemInput,
+        registry: VariableRegistry | None = None,
+    ):
+        super().__init__(model, inputs, registry)
 
         # Variables
         self.phydro = gp.tupledict()
@@ -121,6 +127,8 @@ class HydroUnitBuilder(ComponentBuilder):
                 name="uhydro",
             )
 
+        self.registry.phydro = self.phydro
+
     def get_fixed_objective_terms(self) -> gp.LinExpr:
         """Hydropower units have no fixed objective terms."""
         return self.total_fixed_objective_expr
@@ -148,7 +156,7 @@ class HydroUnitBuilder(ComponentBuilder):
 
         return self.total_energy_cost_expr
 
-    def add_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
+    def add_constraints(self, step_k: int, init_conds: dict) -> None:
         # Hourly upper bound
         # Limited by contracted capacity
         self.c_hourly_hydro_ub = nondispatch_constr.add_c_hourly_unit_ub(
@@ -204,7 +212,7 @@ class HydroUnitBuilder(ComponentBuilder):
             hours_per_step=self.hours_per_step,
         )
 
-    def update_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
+    def update_constraints(self, step_k: int, init_conds: dict) -> None:
         """Update constraints for hydro units.
         Args:
             step_k (int): Current time step.

@@ -1,6 +1,7 @@
 """nondispatch.py: Non-dispatchable (solar, wind, import) unit builder."""
 
 from .basebuilder import ComponentBuilder
+from .registry import VariableRegistry
 
 import gurobipy as gp
 
@@ -47,8 +48,13 @@ class NonDispatchUnitBuilder(ComponentBuilder):
 
     """
 
-    def __init__(self, model: gp.Model, inputs: SystemInput):
-        super().__init__(model, inputs)
+    def __init__(
+        self,
+        model: gp.Model,
+        inputs: SystemInput,
+        registry: VariableRegistry | None = None,
+    ):
+        super().__init__(model, inputs, registry)
 
         # Variables
         self.psolar = gp.tupledict()
@@ -137,6 +143,10 @@ class NonDispatchUnitBuilder(ComponentBuilder):
                     ),
                 )
 
+        self.registry.psolar = self.psolar
+        self.registry.pwind = self.pwind
+        self.registry.pimp = self.pimp
+
     def get_fixed_objective_terms(self) -> gp.LinExpr:
         """Non-dispatchable units have no fixed objective terms."""
         return self.total_fixed_objective
@@ -223,7 +233,7 @@ class NonDispatchUnitBuilder(ComponentBuilder):
                 ),
             )
 
-    def add_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
+    def add_constraints(self, step_k: int, init_conds: dict) -> None:
         """Add constraints to the model.
 
         Args:
@@ -291,7 +301,7 @@ class NonDispatchUnitBuilder(ComponentBuilder):
                 hours_per_step=self.hours_per_step,
             )
 
-    def update_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
+    def update_constraints(self, step_k: int, init_conds: dict) -> None:
         """Update the constraints for non-dispatchable units. Currently,
         this function does not update any constraints, but it is included for
         consistency with the base class.

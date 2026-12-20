@@ -128,12 +128,34 @@ class TestModelBuilder(unittest.TestCase):
         self.assertIsInstance(model_builder.total_fixed_objective_expr, MockLinExpr)
         self.assertEqual(model_builder.total_fixed_objective_expr.value, 0.0)
 
-        # Assert sub-builders instantiation
-        MockThermalBuilder.assert_called_once_with(model_builder.model, mock_inputs)
-        MockHydroBuilder.assert_called_once_with(model_builder.model, mock_inputs)
-        MockNonDispatchBuilder.assert_called_once_with(model_builder.model, mock_inputs)
-        MockStorageBuilder.assert_called_once_with(model_builder.model, mock_inputs)
-        MockSystemBuilder.assert_called_once_with(model_builder.model, mock_inputs)
+        # Assert sub-builders instantiation with shared VariableRegistry
+        registry = model_builder.registry
+        MockThermalBuilder.assert_called_once_with(
+            model_builder.model, mock_inputs, registry
+        )
+        MockHydroBuilder.assert_called_once_with(
+            model_builder.model, mock_inputs, registry
+        )
+        MockNonDispatchBuilder.assert_called_once_with(
+            model_builder.model, mock_inputs, registry
+        )
+        MockStorageBuilder.assert_called_once_with(
+            model_builder.model, mock_inputs, registry
+        )
+        MockSystemBuilder.assert_called_once_with(
+            model_builder.model, mock_inputs, registry
+        )
+
+        self.assertEqual(
+            model_builder.builders,
+            [
+                MockThermalBuilder.return_value,
+                MockHydroBuilder.return_value,
+                MockNonDispatchBuilder.return_value,
+                MockStorageBuilder.return_value,
+                MockSystemBuilder.return_value,
+            ],
+        )
 
         self.assertEqual(model_builder.thermal_builder, MockThermalBuilder.return_value)
         self.assertEqual(model_builder.hydro_builder, MockHydroBuilder.return_value)
@@ -223,21 +245,17 @@ class TestModelBuilder(unittest.TestCase):
         mock_thermal_inst.add_constraints.assert_called_once_with(
             step_k=step_k, init_conds=init_conds
         )
-        # ... (assert add_constraints for other builders)
+        mock_hydro_inst.add_constraints.assert_called_once_with(
+            step_k=step_k, init_conds=init_conds
+        )
+        mock_nondispatch_inst.add_constraints.assert_called_once_with(
+            step_k=step_k, init_conds=init_conds
+        )
+        mock_storage_inst.add_constraints.assert_called_once_with(
+            step_k=step_k, init_conds=init_conds
+        )
         mock_system_inst.add_constraints.assert_called_once_with(
-            step_k=step_k,
-            init_conds=init_conds,
-            spin_vars=mock_thermal_inst.spin,
-            vpowerbar_vars=mock_thermal_inst.vpowerbar,
-            thermal_status_vars=mock_thermal_inst.status,
-            pthermal=mock_thermal_inst.pthermal,
-            phydro=mock_hydro_inst.phydro,
-            psolar=mock_nondispatch_inst.psolar,
-            pwind=mock_nondispatch_inst.pwind,
-            pimp=mock_nondispatch_inst.pimp,
-            pcharge=mock_storage_inst.pcharge,
-            pdischarge=mock_storage_inst.pdischarge,
-            charge_state=mock_storage_inst.charge_state,
+            step_k=step_k, init_conds=init_conds
         )
 
         mock_gurobi_model_instance.update.assert_called_once_with()
@@ -341,20 +359,20 @@ class TestModelBuilder(unittest.TestCase):
         )
         # ... (assert get_variable_objective_terms for others)
 
+        mock_thermal_inst.update_constraints.assert_called_once_with(
+            step_k=step_k_update, init_conds=init_conds_update
+        )
+        mock_hydro_inst.update_constraints.assert_called_once_with(
+            step_k=step_k_update, init_conds=init_conds_update
+        )
+        mock_nondispatch_inst.update_constraints.assert_called_once_with(
+            step_k=step_k_update, init_conds=init_conds_update
+        )
+        mock_storage_inst.update_constraints.assert_called_once_with(
+            step_k=step_k_update, init_conds=init_conds_update
+        )
         mock_system_inst.update_constraints.assert_called_once_with(
-            step_k=step_k_update,
-            init_conds=init_conds_update,
-            spin_vars=mock_thermal_inst.spin,
-            vpowerbar_vars=mock_thermal_inst.vpowerbar,
-            thermal_status_vars=mock_thermal_inst.status,
-            pthermal=mock_thermal_inst.pthermal,
-            phydro=mock_hydro_inst.phydro,
-            psolar=mock_nondispatch_inst.psolar,
-            pwind=mock_nondispatch_inst.pwind,
-            pimp=mock_nondispatch_inst.pimp,
-            pcharge=mock_storage_inst.pcharge,
-            pdischarge=mock_storage_inst.pdischarge,
-            charge_state=mock_storage_inst.charge_state,
+            step_k=step_k_update, init_conds=init_conds_update
         )
         # model.update() is called in update()
         self.assertEqual(mock_gurobi_model_instance.update.call_count, 1)

@@ -1,6 +1,7 @@
 """energy_storage.py: Energy storage unit builder."""
 
 from .basebuilder import ComponentBuilder
+from .registry import VariableRegistry
 
 import gurobipy as gp
 
@@ -38,8 +39,13 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
 
     """
 
-    def __init__(self, model: gp.Model, inputs: SystemInput):
-        super().__init__(model, inputs)
+    def __init__(
+        self,
+        model: gp.Model,
+        inputs: SystemInput,
+        registry: VariableRegistry | None = None,
+    ):
+        super().__init__(model, inputs, registry)
 
         # Variables
         self.pcharge = gp.tupledict()
@@ -122,6 +128,10 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
                 ),
             )
 
+        self.registry.pcharge = self.pcharge
+        self.registry.pdischarge = self.pdischarge
+        self.registry.charge_state = self.charge_state
+
     def get_fixed_objective_terms(self) -> gp.LinExpr:
         """Energy storage units have no fixed objective terms."""
         return self.total_fixed_objective_expr
@@ -148,7 +158,7 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
         self.total_energy_cost_expr.add(self.pdischarge.prod(energy_cost_coeffs))
         return self.total_energy_cost_expr
 
-    def add_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
+    def add_constraints(self, step_k: int, init_conds: dict) -> None:
         """Add constraints to the model.
 
         Args:
@@ -226,7 +236,7 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
             hours_per_step=self.hours_per_step,
         )
 
-    def update_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
+    def update_constraints(self, step_k: int, init_conds: dict) -> None:
         """Update the constraints for energy storage units.
 
         Args:

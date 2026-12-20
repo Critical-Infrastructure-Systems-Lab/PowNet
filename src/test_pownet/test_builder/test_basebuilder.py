@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 # Import ComponentBuilder from its actual location
 from pownet.builder.basebuilder import ComponentBuilder
+from pownet.builder.registry import VariableRegistry
 
 # PATCH_BASE should be the module where ComponentBuilder is defined,
 # as this is the context where its internal imports (like gp and SystemInput) are resolved.
@@ -145,6 +146,15 @@ class TestComponentBuilder(unittest.TestCase):
         # Test against the value that ComponentBuilder's __init__ should have used
         self.assertEqual(builder.sim_horizon, 5)
         self.assertEqual(list(builder.timesteps), list(range(1, 5 + 1)))
+        self.assertIsInstance(builder.registry, VariableRegistry)
+
+        shared_registry = VariableRegistry()
+        builder_with_reg = MinimalConcreteBuilder(
+            model=mock_model_instance,
+            inputs=mock_inputs_instance,
+            registry=shared_registry,
+        )
+        self.assertIs(builder_with_reg.registry, shared_registry)
 
     def test_incomplete_subclass_cannot_be_instantiated(
         self, mock_gp_alias: MagicMock, mock_system_input_class: MagicMock

@@ -5,6 +5,7 @@ import math
 import gurobipy as gp
 
 from .basebuilder import ComponentBuilder
+from .registry import VariableRegistry
 from ..input import SystemInput
 from ..optim_model import (
     get_thermal_opex_coeff,
@@ -57,8 +58,13 @@ class SystemBuilder(ComponentBuilder):
 
     """
 
-    def __init__(self, model: gp.Model, inputs: SystemInput):
-        super().__init__(model, inputs)
+    def __init__(
+        self,
+        model: gp.Model,
+        inputs: SystemInput,
+        registry: VariableRegistry | None = None,
+    ):
+        super().__init__(model, inputs, registry)
 
         # --- Variables ---
         self.pos_pmismatch = gp.tupledict()
@@ -477,23 +483,20 @@ class SystemBuilder(ComponentBuilder):
                 ),
             )
 
-    def add_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
+    def add_constraints(self, step_k: int, init_conds: dict) -> None:
+        spin_vars = self.registry.spin
+        vpowerbar_vars = self.registry.vpowerbar
+        thermal_status_vars = self.registry.status
 
-        # Thermal-unit specific variables
-        spin_vars = kwargs.get("spin_vars", None)
-        vpowerbar_vars = kwargs.get("vpowerbar_vars", None)
-        thermal_status_vars = kwargs.get("thermal_status_vars", None)
+        pthermal = self.registry.pthermal
+        phydro = self.registry.phydro
+        psolar = self.registry.psolar
+        pwind = self.registry.pwind
+        pimp = self.registry.pimp
 
-        # Power variables
-        pthermal = kwargs.get("pthermal", None)
-        phydro = kwargs.get("phydro", None)
-        psolar = kwargs.get("psolar", None)
-        pwind = kwargs.get("pwind", None)
-        pimp = kwargs.get("pimp", None)
-
-        pcharge = kwargs.get("pcharge", None)
-        pdischarge = kwargs.get("pdischarge", None)
-        charge_state = kwargs.get("charge_state", None)
+        pcharge = self.registry.pcharge
+        pdischarge = self.registry.pdischarge
+        charge_state = self.registry.charge_state
 
         # --- Spinning reserve constraints ---
         if self.inputs.use_spin_var:
@@ -558,6 +561,7 @@ class SystemBuilder(ComponentBuilder):
             line_loss_factor=self.inputs.line_loss_factor,
             hours_per_step=self.hours_per_step,
         )
+        self.registry.c_flow_balance = self.c_flow_balance
 
         # --- DC-OPF constraints ---
         if self.inputs.dc_opf == "voltage_angle":
@@ -668,22 +672,20 @@ class SystemBuilder(ComponentBuilder):
                 hours_per_step=self.hours_per_step,
             )
 
-    def update_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
-        # Thermal-unit specific variables
-        spin_vars = kwargs.get("spin_vars", None)
-        vpowerbar_vars = kwargs.get("vpowerbar_vars", None)
-        thermal_status_vars = kwargs.get("thermal_status_vars", None)
+    def update_constraints(self, step_k: int, init_conds: dict) -> None:
+        spin_vars = self.registry.spin
+        vpowerbar_vars = self.registry.vpowerbar
+        thermal_status_vars = self.registry.status
 
-        # Power variables
-        pthermal = kwargs.get("pthermal", None)
-        phydro = kwargs.get("phydro", None)
-        psolar = kwargs.get("psolar", None)
-        pwind = kwargs.get("pwind", None)
-        pimp = kwargs.get("pimp", None)
+        pthermal = self.registry.pthermal
+        phydro = self.registry.phydro
+        psolar = self.registry.psolar
+        pwind = self.registry.pwind
+        pimp = self.registry.pimp
 
-        pcharge = kwargs.get("pcharge", None)
-        pdischarge = kwargs.get("pdischarge", None)
-        charge_state = kwargs.get("charge_state", None)
+        pcharge = self.registry.pcharge
+        pdischarge = self.registry.pdischarge
+        charge_state = self.registry.charge_state
 
         # --- Spinning reserve constraints ---
         self.model.remove(self.c_reserve_req)
@@ -750,6 +752,7 @@ class SystemBuilder(ComponentBuilder):
             line_loss_factor=self.inputs.line_loss_factor,
             hours_per_step=self.hours_per_step,
         )
+        self.registry.c_flow_balance = self.c_flow_balance
 
         # --- DC-OPF constraints ---
 
