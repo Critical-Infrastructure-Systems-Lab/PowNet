@@ -2,6 +2,8 @@
 solve_release.py: Functions to solve the release given other values from a reservoir.
 """
 
+import math
+
 import gurobipy as gp
 import pandas as pd
 
@@ -63,19 +65,25 @@ def solve_release_from_target_storage(
     )
 
     """
-    When using max/min as a function, we need to use gp.max_ and gp.min_
-    see https://support.gurobi.com/hc/en-us/community/posts/360078185112-gurobipy-Model-addGenConstrMin-Invalid-data-in-vars-array
-
-    spills[day] = max(0, total_inflow[day] + storage[day-1] - max_storage - release[day])
-    spills[day] = gp.max_(0, spill_bar[day])
-
-    with
-    spill_bar[day] = total_inflow[day] + storage[day-1] - max_storage - release[day]
+    Linearize spills[day] = max(0, spill_bar[day]) with tight big-M bounds:
+      spill_bar[day] = prev_storage + total_inflow[day] - release[day] - max_storage
+      is_spilling[day] in {0, 1}:
+        spill[day] >= 0
+        spill[day] >= spill_bar[day]
+        spill[day] <= spill_bar[day] + M_neg * (1 - is_spilling[day])
+        spill[day] <= M_pos * is_spilling[day]
+    This is mathematically equivalent to gp.max_(0, spill_bar[day]) without using
+    Gurobi-specific general constraints, enabling native HiGHS MILP support.
     """
     spill_bar = model.addVars(
         timesteps,
         lb=-gp.GRB.INFINITY,
         name="spill_bar",
+    )
+    is_spilling = model.addVars(
+        timesteps,
+        vtype=gp.GRB.BINARY,
+        name="is_spilling",
     )
 
     # Create the objective function
@@ -102,36 +110,33 @@ def solve_release_from_target_storage(
         (release_vars[day] >= minflow[day] for day in timesteps),
         name="c_min_release",
     )
-    # Define spill
-    model.addConstrs(
-        (spill_vars[day] == gp.max_(0, spill_bar[day]) for day in timesteps),
-        name="c_spill",
-    )
 
-    # Define spill_bar
+    # Define spill_bar and linearized spill == max(0, spill_bar)
     for day in timesteps:
-        if day == start_day:
-            model.addConstr(
-                (
-                    spill_bar[day]
-                    == initial_storage
-                    + total_inflow[day]
-                    - release_vars[day]
-                    - max_storage
-                ),
-                name=f"c_define_spill_bar[{day}]",
-            )
-        else:
-            model.addConstr(
-                (
-                    spill_bar[day]
-                    == storage_vars[day - 1]
-                    + total_inflow[day]
-                    - release_vars[day]
-                    - max_storage
-                ),
-                name=f"c_define_spill_bar[{day}]",
-            )
+        prev_storage = initial_storage if day == start_day else storage_vars[day - 1]
+        prev_storage_max = (
+            max(initial_storage, max_storage) if day == start_day else max_storage
+        )
+        m_pos = max(0.0, prev_storage_max + total_inflow[day] - minflow[day] - max_storage)
+        m_neg = max(0.0, max_storage + max_release - total_inflow[day])
+
+        model.addConstr(
+            spill_bar[day]
+            == prev_storage + total_inflow[day] - release_vars[day] - max_storage,
+            name=f"c_define_spill_bar[{day}]",
+        )
+        model.addConstr(
+            spill_vars[day] >= spill_bar[day],
+            name=f"c_spill_lb[{day}]",
+        )
+        model.addConstr(
+            spill_vars[day] <= spill_bar[day] + m_neg * (1 - is_spilling[day]),
+            name=f"c_spill_ub_bar[{day}]",
+        )
+        model.addConstr(
+            spill_vars[day] <= m_pos * is_spilling[day],
+            name=f"c_spill_ub_zero[{day}]",
+        )
 
     # The storage at the start day is the initial storage
     model.addConstr(
@@ -202,166 +207,129 @@ def solve_release_from_dispatch(
     max_release: float,
     max_generation: float,
 ) -> tuple[float, float, float, float, float, float, float]:
+    """Solve for the optimal daily release matching a target daily hydropower dispatch.
+
+    Problem formulation (single scalar decision variable ``r = release``):
+        min  |daily_dispatch - 24 * min(unb_hourly_hydropower(r), max_generation)|
+        s.t.
+          r in [min_release, min(max_release, storage_t0 + inflow)]
+          spill(r)   = max(0, storage_t0 + inflow - storage_max - r)
+          storage(r) = min(storage_max, storage_t0 + inflow - r)
+          level(r)   = storage(r) / storage_max * (max_level - min_level) + min_level
+          head(r)    = max_head - (max_level - (level_t0 + level(r)) / 2)
+          unb_hourly_hydropower(r) = c_power * head(r) * r
+              where c_power = turbine_factor * 998 * 9.81 / (24 * 3600) / 1e6
+
+    Exact closed-form 1D solution:
+        Because every state variable is a deterministic function of ``r``, the
+        bilinear product ``head(r) * r`` reduces to two smooth regimes split at the
+        spill threshold ``r_spill = storage_t0 + inflow - storage_max``:
+
+        1. Spilling (``r <= r_spill``):
+           ``storage(r) = storage_max`` and ``level(r) = max_level`` are constant, so
+           ``head(r) = H_const = max_head - (max_level - level_t0) / 2`` and
+           ``unb_hourly_hydropower(r) = c_power * H_const * r`` is purely linear in ``r``.
+           Target intersections are ``r = P_star / (c_power * H_const)``.
+
+        2. Non-spilling (``r >= r_spill``):
+           ``spill(r) = 0``, so storage, level, and head decrease linearly in ``r``:
+           ``head(r) = h0 - h1 * r`` with ``h1 = (max_level - min_level) / (2 * storage_max)``.
+           ``unb_hourly_hydropower(r) = c_power * (h0 * r - h1 * r^2)`` is a concave
+           quadratic with vertex ``r_peak = h0 / (2 * h1)`` and target roots given
+           directly by the quadratic formula.
+
+        Over the compact interval ``[r_lo, r_hi]``, the global minimum of the
+        continuous piecewise-linear/quadratic objective must occur at either:
+          - an exact root where ``unb_hourly_hydropower(r) == daily_dispatch / 24``,
+          - a turbine-cap point where ``unb_hourly_hydropower(r) == max_generation``,
+          - the parabola vertex ``r_peak = h0 / (2 * h1)``, or
+          - a boundary/kink point (``r_lo``, ``r_hi``, ``r_spill``, or ``head(r) == 0``).
+
+        Evaluating these candidates in ascending order of ``r`` guarantees the exact
+        global optimum to machine precision and breaks ties in favor of the smallest
+        water release (avoiding unnecessary discharge when turbine-capped).
     """
-    For each day, solve for release_t from daily dispatch_t as an optimization problem.
-
-    min         abs(DISPATCH_t - daily_hydropower_t)
-    s.t.
-
-    1. Calculate hourly_hydropower_t
-        hourly_hydropower_t = TURBINE_FACTOR * DENSITY * g * head_t * release_t
-
-            where
-                    DENSITY = 998  # kg/m3
-                    g = 9.81  # m/s2
-
-    2. Hydrautic head is a function of water levvel
-    head_t = MAX_HEAD - (MAX_LEVEL - mid_level_t)
-
-    where mid_level_t = (level_t0 + level_t) / 2
-
-    3. level_t is a function of storage
-    level_t = storage_t / STORAGE_MAX * (MAX_LEVEL - MIN_LEVEL) + MIN_LEVEL
-
-    4. Definition of storage
-    storage_t = STORAGE_t0 + INFLOW_t - release_t - spill_t
-
-    5. Definition of spill
-    spill_t = max(0, INFLOW_t + storage_t - STORAGE_MAX - release_t)
-    Rearrange to
-    spill_t = max(0, spill_bar)
-
-    6. Definition of spill_bar
-    spill_bar = INFLOW_t + storage_t-1 - STORAGE_MAX - release_t
-
-    Note that the objective function is not linear because of the absolute value.
-    To make it linear, we introduce a new variable mismatch_t and rewrite
-    the objective function as:
-
-    min     mismatch
-
-    s.t.
-
-            -mismatch <= DISPATCH_t - daily_hydropower_t <= mismatch
-
-    """
-    ############################
-    # Creating the model
-    ############################
-    model = gp.Model(f"get_release_from_dispatch_{reservoir_name}")
-    model.setParam("OutputFlag", 0)
-
-    # Create variables
-    mismatch = model.addVar(lb=0.0, name="mismatch")
-    release = model.addVar(lb=min_release, ub=max_release, name="release")
-
-    spill = model.addVar(lb=0.0, name="spill")
-    spill_bar = model.addVar(lb=-gp.GRB.INFINITY, name="spill_bar")
-
-    level = model.addVar(lb=min_level, ub=max_level, name="level")
-    storage = model.addVar(lb=0.0, ub=storage_max, name="storage")
-
-    head = model.addVar(lb=0.0, ub=max_head, name="head")
-
-    # Unbounded hydropower
-    unb_hourly_hydropower = model.addVar(lb=0.0, name="unb_hourly_hydropower")
-    # Bounded hydropower
-    hourly_hydropower = model.addVar(lb=0.0, name="hourly_hydropower")
-    daily_hydropower = model.addVar(lb=0.0, name="daily_hydropower")
-
-    # Set objective
-    model.setObjective(mismatch, gp.GRB.MINIMIZE)
-
-    # Bounds of mismatch
-    model.addConstr(
-        -mismatch <= daily_dispatch - daily_hydropower, name="c_mismatch_lb"
-    )
-    model.addConstr(mismatch >= daily_dispatch - daily_hydropower, name="c_mismatch_ub")
-
-    # (1) Define hydropower. Note that the equation requires
-    # converting the release from m3/day to m3/s.
-    density = 998  # kg/m3
+    density = 998.0  # kg/m3
     gravity = 9.81  # m/s2
-    num_seconds_in_day = 24 * 3600
+    num_seconds_in_day = 24.0 * 3600.0
+    c_power = turbine_factor * density * gravity / num_seconds_in_day / 1e6
 
-    model.addConstr(
-        unb_hourly_hydropower
-        == turbine_factor
-        * density
-        * gravity
-        * head
-        * release
-        / num_seconds_in_day
-        / 1e6,  # Convert to MW
-        name="c_unbounded_hydropower",
-    )
+    # Feasible release interval satisfying min/max release and non-negative storage
+    r_lo = float(min_release)
+    r_hi = float(min(max_release, storage_t0 + inflow))
+    if r_lo > r_hi + 1e-9:
+        raise ValueError(f"Matching dispatch is infeasible: {reservoir_name}")
+    r_hi = max(r_lo, r_hi)
 
-    # (1a) Limit hourly hydropower by turbine capacity
-    model.addConstr(
-        hourly_hydropower == gp.min_(unb_hourly_hydropower, constant=max_generation),
-        name="c_hydropower",
-    )
+    def _evaluate(r: float) -> tuple[float, float, float, float, float, float, float, float]:
+        spill = max(0.0, storage_t0 + inflow - storage_max - r)
+        storage = storage_t0 + inflow - r - spill
+        level = storage / storage_max * (max_level - min_level) + min_level
+        head = max_head - (max_level - 0.5 * (level_t0 + level))
+        unb_hourly = c_power * head * r
+        hourly = min(unb_hourly, max_generation)
+        daily = hourly * 24.0
+        mismatch = abs(daily_dispatch - daily)
+        return (r, spill, storage, level, hourly, daily, mismatch, head)
 
-    # (1b) Daily_hydropower in MW-day
-    model.addConstr(
-        daily_hydropower == hourly_hydropower * 24,
-        name="c_daily_hydropower",
-    )
+    r_spill = storage_t0 + inflow - storage_max
+    target_hourly = daily_dispatch / 24.0
+    candidates = [r_lo, r_hi]
+    if r_lo < r_spill < r_hi:
+        candidates.append(r_spill)
 
-    # (2) Define hydraulic head as a function of mid_level
-    model.addConstr(
-        head == max_head - (max_level - (level_t0 + level) / 2),
-        name="c_head",
-    )
+    # Segment 1 (spilling): r <= r_spill -> storage = storage_max, head is constant
+    s1_hi = min(r_hi, r_spill)
+    if r_lo <= s1_hi:
+        h_const = max_head - 0.5 * (max_level - level_t0)
+        if c_power * h_const > 0.0:
+            for tgt in (target_hourly, max_generation):
+                r_cand = tgt / (c_power * h_const)
+                if r_lo <= r_cand <= s1_hi:
+                    candidates.append(r_cand)
 
-    # (3) Define level
-    model.addConstr(
-        level == storage / storage_max * (max_level - min_level) + min_level,
-        name="c_level",
-    )
+    # Segment 2 (non-spilling): r >= r_spill -> head(r) = h0 - h1 * r (concave quadratic)
+    s2_lo = max(r_lo, r_spill)
+    if s2_lo <= r_hi:
+        slope_lvl = (max_level - min_level) / storage_max
+        h0 = (
+            max_head
+            - max_level
+            + 0.5 * (level_t0 + min_level + slope_lvl * (storage_t0 + inflow))
+        )
+        h1 = 0.5 * slope_lvl
+        if h1 > 0.0:
+            for r_special in (h0 / h1, h0 / (2.0 * h1)):
+                if s2_lo <= r_special <= r_hi:
+                    candidates.append(r_special)
+            if c_power > 0.0:
+                for tgt in (target_hourly, max_generation):
+                    disc = h0 * h0 - 4.0 * h1 * (tgt / c_power)
+                    if disc >= 0.0:
+                        sqrt_disc = math.sqrt(disc)
+                        for r_cand in (
+                            (h0 - sqrt_disc) / (2.0 * h1),
+                            (h0 + sqrt_disc) / (2.0 * h1),
+                        ):
+                            if s2_lo <= r_cand <= r_hi:
+                                candidates.append(r_cand)
+        elif c_power * h0 > 0.0:
+            for tgt in (target_hourly, max_generation):
+                r_cand = tgt / (c_power * h0)
+                if s2_lo <= r_cand <= r_hi:
+                    candidates.append(r_cand)
 
-    # (4) Define storage
-    model.addConstr(
-        storage == storage_t0 + inflow - release - spill,
-        name="c_storage",
-    )
+    # Sort ascending so ties in mismatch prefer the smaller water release
+    best = None
+    for r in sorted(candidates):
+        res = _evaluate(r)
+        head = res[7]
+        if head < -1e-9 or head > max_head + 1e-9:
+            continue
+        if best is None or res[6] < best[6] - 1e-12:
+            best = res
 
-    # (5) Define spill_bar
-    model.addConstr(
-        spill_bar == storage_t0 + inflow - storage_max - release,
-        name="c_spill_bar",
-    )
+    if best is None:
+        raise ValueError(f"Matching dispatch is infeasible: {reservoir_name}")
 
-    # (6) Define spill
-    model.addConstr(spill == gp.max_(0, spill_bar), name="c_spill")
-
-    ############################
-    # Solve the optimization problem
-    ############################
-    model.optimize()
-
-    # Check the status of the optimization
-    if model.status == gp.GRB.INFEASIBLE:
-        # Export IIS file if the problem is infeasible
-        model.computeIIS()
-        model.write("match_dispatch.ilp")
-        print(f"\nMatching dispatch is infeasible: {reservoir_name}")
-
-    # Get the solution
-    release_t = release.X
-    spill_t = spill.X
-    storage_t = storage.X
-    level_t = level.X
-    hourly_hydropower_t = hourly_hydropower.X
-    daily_hydropower_t = daily_hydropower.X
-    mismatch_t = mismatch.X
-
-    return (
-        release_t,
-        spill_t,
-        storage_t,
-        level_t,
-        hourly_hydropower_t,
-        daily_hydropower_t,
-        mismatch_t,
-    )
+    return best[:7]
