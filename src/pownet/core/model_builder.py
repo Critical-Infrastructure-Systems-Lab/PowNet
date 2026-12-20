@@ -21,6 +21,7 @@ class ModelBuilder:
     def __init__(self, inputs: SystemInput) -> None:
         self.inputs = inputs
         self.model: gp.Model = gp.Model(self.inputs.model_id)
+        self.model.ModelSense = GRB.MINIMIZE
         self.registry: VariableRegistry = VariableRegistry()
 
         # Instantiate specialized builders sharing the model, inputs, and variable registry
@@ -44,9 +45,6 @@ class ModelBuilder:
             self.system_builder,
         ]
 
-        # Model attributes
-        self.total_fixed_objective_expr = gp.LinExpr()
-
     def build(self, step_k: int, init_conds: dict[str, dict]) -> PowerSystemModel:
         """Build the initial optimization model by delegating to specialized builders."""
 
@@ -57,22 +55,12 @@ class ModelBuilder:
             builder.add_variables(step_k=step_k)
 
         ###########################################
-        # Set Objective Function
+        # Set Objective Function Coefficients
         ###########################################
-        self.total_fixed_objective_expr = gp.LinExpr()
         for builder in self.builders:
-            self.total_fixed_objective_expr += builder.get_fixed_objective_terms()
-
-        total_variable_objective_expr = gp.LinExpr()
+            builder.set_fixed_objective_coeffs()
         for builder in self.builders:
-            total_variable_objective_expr += builder.get_variable_objective_terms(
-                step_k=step_k
-            )
-
-        total_objective_expr = (
-            self.total_fixed_objective_expr + total_variable_objective_expr
-        )
-        self.model.setObjective(total_objective_expr, sense=GRB.MINIMIZE)
+            builder.update_variable_objective_coeffs(step_k=step_k)
 
         ###########################################
         # Add Constraints
@@ -93,14 +81,10 @@ class ModelBuilder:
             builder.update_variables(step_k=step_k)
 
         ###########################################
-        # Update Objective Function
+        # Update Objective Function Coefficients
         ###########################################
-        updated_objective_expr = self.total_fixed_objective_expr.copy()
         for builder in self.builders:
-            updated_objective_expr += builder.get_variable_objective_terms(
-                step_k=step_k
-            )
-        self.model.setObjective(updated_objective_expr, sense=GRB.MINIMIZE)
+            builder.update_variable_objective_coeffs(step_k=step_k)
 
         ###########################################
         # Update Constraints

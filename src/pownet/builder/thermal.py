@@ -13,6 +13,7 @@ from ..optim_model import (
     get_thermal_fixed_coeff,
     get_thermal_startup_coeff,
     get_thermal_opex_coeff,
+    set_var_obj_coeffs,
 )
 from ..optim_model.constraints import thermal_unit_constr
 
@@ -72,13 +73,6 @@ class ThermalUnitBuilder(ComponentBuilder):
         self.shutdown = gp.tupledict()
 
         self.spin = gp.tupledict()
-
-        # Fixed objective terms in the objective function
-        self.thermal_fixed_expr = gp.LinExpr()
-        self.thermal_startup_expr = gp.LinExpr()
-
-        # Time-dependent terms in the objective function
-        self.thermal_opex_expr = gp.LinExpr()
 
         # Constraints
         self.c_link_uvw_init = gp.tupledict()
@@ -159,14 +153,8 @@ class ThermalUnitBuilder(ComponentBuilder):
         self.registry.shutdown = self.shutdown
         self.registry.spin = self.spin
 
-    def get_fixed_objective_terms(self) -> gp.LinExpr:
-        """
-        Get the fixed objective terms for the thermal units. This includes
-        the fixed cost per rated capacity and the startup cost per rated capacity.
-
-        Returns:
-            gp.LinExpr: The fixed objective terms.
-        """
+    def set_fixed_objective_coeffs(self) -> None:
+        """Set fixed objective coefficients for thermal units (fixed cost and startup cost)."""
         thermal_fixed_coeffs = get_thermal_fixed_coeff(
             timesteps=self.timesteps,
             thermal_units=self.thermal_units,
@@ -179,27 +167,11 @@ class ThermalUnitBuilder(ComponentBuilder):
             thermal_startup_cost=self.inputs.thermal_startup_cost,
             thermal_rated_capacity=self.thermal_rated_capacity,
         )
+        set_var_obj_coeffs(self.status, thermal_fixed_coeffs)
+        set_var_obj_coeffs(self.startup, thermal_startup_coeffs)
 
-        # Create the expressions
-        self.thermal_fixed_expr = self.status.prod(thermal_fixed_coeffs)
-        self.thermal_startup_expr = self.startup.prod(thermal_startup_coeffs)
-
-        return self.thermal_fixed_expr + self.thermal_startup_expr
-
-    def get_variable_objective_terms(
-        self,
-        step_k: int,
-    ) -> gp.LinExpr:
-        """
-        Get the time-dependent objective terms for the thermal units. This includes
-        the OPEX cost.
-
-        Args:
-            step_k (int): The current simulation step.
-
-        Returns:
-            gp.LinExpr: The variable objective terms.
-        """
+    def update_variable_objective_coeffs(self, step_k: int) -> None:
+        """Update time-dependent OPEX objective coefficients for thermal units."""
         thermal_opex_coeffs = get_thermal_opex_coeff(
             step_k=step_k,
             timesteps=self.timesteps,
@@ -210,8 +182,7 @@ class ThermalUnitBuilder(ComponentBuilder):
             thermal_heat_rate=self.inputs.thermal_heat_rate,
             hours_per_step=self.hours_per_step,
         )
-        self.thermal_opex_expr = self.pthermal.prod(thermal_opex_coeffs)
-        return self.thermal_opex_expr
+        set_var_obj_coeffs(self.pthermal, thermal_opex_coeffs)
 
     def add_constraints(self, step_k: int, init_conds: dict) -> None:
         """Add constraints to the model.

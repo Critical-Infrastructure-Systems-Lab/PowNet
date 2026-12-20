@@ -36,11 +36,11 @@ class ComponentBuilder(ABC):
         pass
 
     @abstractmethod
-    def get_fixed_objective_terms(self) -> gp.LinExpr:
+    def set_fixed_objective_coeffs(self) -> None:
         pass
 
     @abstractmethod
-    def get_variable_objective_terms(self, step_k: int) -> gp.LinExpr:
+    def update_variable_objective_coeffs(self, step_k: int) -> None:
         pass
 
     @abstractmethod

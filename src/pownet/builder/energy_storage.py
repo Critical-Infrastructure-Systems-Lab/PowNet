@@ -10,7 +10,7 @@ from ..optim_model import (
     add_var_with_variable_ub,
     update_var_with_variable_ub,
 )
-from ..optim_model.objfunc import get_marginal_cost_coeff
+from ..optim_model.objfunc import get_marginal_cost_coeff, set_var_obj_coeffs
 from ..optim_model.constraints import energy_storage_constr
 
 
@@ -55,13 +55,6 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
         self.ucharge = gp.tupledict()  # Charging indicator
         self.udischarge = gp.tupledict()  # Discharging indicator
 
-        # Fixed objective terms
-        self.total_fixed_objective_expr = gp.LinExpr()
-
-        # Variable objective terms
-        self.total_energy_cost_expr = gp.LinExpr()
-
-        # Constraints
         # Constraints
         self.c_link_ess_charge = gp.tupledict()
         self.c_link_ess_discharge = gp.tupledict()
@@ -132,21 +125,12 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
         self.registry.pdischarge = self.pdischarge
         self.registry.charge_state = self.charge_state
 
-    def get_fixed_objective_terms(self) -> gp.LinExpr:
+    def set_fixed_objective_coeffs(self) -> None:
         """Energy storage units have no fixed objective terms."""
-        return self.total_fixed_objective_expr
+        return
 
-    def get_variable_objective_terms(self, step_k: int) -> gp.LinExpr:
-        """Calculate the variable objective terms for energy storage units.
-
-        Args:
-            step_k (int): The current simulation step.
-
-        Returns:
-            gp.LinExpr: The variable objective terms.
-        """
-        # Energy cost is calculated based on the marginal cost of the units.
-        self.total_energy_cost_expr = gp.LinExpr()
+    def update_variable_objective_coeffs(self, step_k: int) -> None:
+        """Update time-dependent marginal energy cost coefficients for energy storage discharge."""
         energy_cost_coeffs = get_marginal_cost_coeff(
             step_k=step_k,
             timesteps=self.timesteps,
@@ -155,8 +139,7 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
             contract_costs=self.inputs.contract_costs,
             hours_per_step=self.hours_per_step,
         )
-        self.total_energy_cost_expr.add(self.pdischarge.prod(energy_cost_coeffs))
-        return self.total_energy_cost_expr
+        set_var_obj_coeffs(self.pdischarge, energy_cost_coeffs)
 
     def add_constraints(self, step_k: int, init_conds: dict) -> None:
         """Add constraints to the model.

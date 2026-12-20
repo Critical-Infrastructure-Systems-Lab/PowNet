@@ -13,6 +13,8 @@ from ..optim_model import (
     add_var_with_variable_ub,
     update_var_with_variable_ub,
     get_marginal_cost_coeff,
+    set_var_obj_coeffs,
+    set_uniform_obj_coeff,
 )
 from ..optim_model.constraints import (
     system_constr,
@@ -82,15 +84,6 @@ class SystemBuilder(ComponentBuilder):
         self.psolar_curtail = gp.tupledict()
         self.pwind_curtail = gp.tupledict()
         self.pimp_curtail = gp.tupledict()
-
-        # --- Objective terms ---
-        # Fixed objective terms
-        self.load_shortfall_penalty_expr = gp.LinExpr()
-        self.load_curtail_penalty_expr = gp.LinExpr()
-        self.spin_shortfall_penalty_expr = gp.LinExpr()
-
-        # Variable objective terms
-        self.must_take_curtail_penalty_expr = gp.LinExpr()
 
         # --- Constraints ---
         # Spinning reserve constraints
@@ -273,51 +266,22 @@ class SystemBuilder(ComponentBuilder):
                 ),
             )
 
-    def get_fixed_objective_terms(self) -> gp.LinExpr:
-        """Get the fixed objective terms for the system builder.
-        This method calculates the fixed objective terms based on the penalties for load shortfall,
-        load curtailment, and spinning reserve shortfall.
-        The penalties are multiplied by their respective factors defined in the inputs.
-
-        Args:
-            None
-
-        Returns:
-            gp.LinExpr: The fixed objective terms for the system builder.
-        """
-
-        self.load_shortfall_penalty_expr = (
-            self.inputs.load_shortfall_penalty_factor * gp.quicksum(self.pos_pmismatch)
+    def set_fixed_objective_coeffs(self) -> None:
+        """Set fixed penalty coefficients for load shortfall, load curtailment, and spinning shortfall."""
+        set_uniform_obj_coeff(
+            self.pos_pmismatch, self.inputs.load_shortfall_penalty_factor
+        )
+        set_uniform_obj_coeff(
+            self.neg_pmismatch, self.inputs.load_curtail_penalty_factor
+        )
+        set_uniform_obj_coeff(
+            self.spin_shortfall, self.inputs.spin_shortfall_penalty_factor
         )
 
-        self.load_curtail_penalty_expr = (
-            self.inputs.load_curtail_penalty_factor * gp.quicksum(self.neg_pmismatch)
-        )
-
-        self.spin_shortfall_penalty_expr = (
-            self.inputs.spin_shortfall_penalty_factor * gp.quicksum(self.spin_shortfall)
-        )
-
-        return (
-            self.load_shortfall_penalty_expr
-            + self.load_curtail_penalty_expr
-            + self.spin_shortfall_penalty_expr
-        )
-
-    def get_variable_objective_terms(
+    def update_variable_objective_coeffs(
         self, step_k: int, curtail_cost_factor: float = 1.0
-    ) -> gp.LinExpr:
-        """Get the variable objective terms for the system builder. Specifically, this method
-         calculates the curtailment penalties for must-take units.
-
-        Args:
-            step_k (int): The current simulation step.
-
-        Returns:
-            gp.LinExpr: An empty linear expression, as there are no variable objective terms defined.
-        """
-        self.must_take_curtail_penalty_expr = gp.LinExpr()
-
+    ) -> None:
+        """Update time-dependent curtailment penalty coefficients for must-take units."""
         # Thermal unit curtailment penalty
         thermal_coeffs = get_thermal_opex_coeff(
             step_k=step_k,
@@ -329,50 +293,28 @@ class SystemBuilder(ComponentBuilder):
             thermal_heat_rate=self.inputs.thermal_heat_rate,
             hours_per_step=self.hours_per_step,
         )
-        self.must_take_curtail_penalty_expr += (
-            curtail_cost_factor * self.pthermal_curtail.prod(thermal_coeffs)
+        set_var_obj_coeffs(
+            self.pthermal_curtail, thermal_coeffs, scale=curtail_cost_factor
         )
 
-        # Hourly hydro curtailment penalty
-        hourly_hydro_coeffs = get_marginal_cost_coeff(
-            step_k=step_k,
-            timesteps=self.timesteps,
-            units=self.inputs.hydro_must_take_units,
-            nondispatch_contracts=self.inputs.nondispatch_contracts,
-            contract_costs=self.inputs.contract_costs,
-            hours_per_step=self.hours_per_step,
+        # Hourly, daily, and weekly hydro curtailment penalties all live on self.phydro_curtail
+        hydro_must_take_groups = (
+            self.inputs.hydro_must_take_units,
+            self.inputs.daily_hydro_must_take_units,
+            self.inputs.weekly_hydro_must_take_units,
         )
-        self.must_take_curtail_penalty_expr += (
-            curtail_cost_factor * self.phydro_curtail.prod(hourly_hydro_coeffs)
-        )
-
-        # Daily hydro curtailment penalty
-        daily_hydro_coeffs = get_marginal_cost_coeff(
-            step_k=step_k,
-            timesteps=self.timesteps,
-            units=self.inputs.daily_hydro_must_take_units,
-            nondispatch_contracts=self.inputs.nondispatch_contracts,
-            contract_costs=self.inputs.contract_costs,
-            hours_per_step=self.hours_per_step,
-        )
-        self.must_take_curtail_penalty_expr += (
-            curtail_cost_factor
-            * self.c_daily_hydro_curtail_ess.prod(daily_hydro_coeffs)
-        )
-
-        # Weekly hydro curtailment penalty
-        weekly_hydro_coeffs = get_marginal_cost_coeff(
-            step_k=step_k,
-            timesteps=self.timesteps,
-            units=self.inputs.weekly_hydro_must_take_units,
-            nondispatch_contracts=self.inputs.nondispatch_contracts,
-            contract_costs=self.inputs.contract_costs,
-            hours_per_step=self.hours_per_step,
-        )
-        self.must_take_curtail_penalty_expr += (
-            curtail_cost_factor
-            * self.c_weekly_hydro_curtail_ess.prod(weekly_hydro_coeffs)
-        )
+        for units in hydro_must_take_groups:
+            hydro_coeffs = get_marginal_cost_coeff(
+                step_k=step_k,
+                timesteps=self.timesteps,
+                units=units,
+                nondispatch_contracts=self.inputs.nondispatch_contracts,
+                contract_costs=self.inputs.contract_costs,
+                hours_per_step=self.hours_per_step,
+            )
+            set_var_obj_coeffs(
+                self.phydro_curtail, hydro_coeffs, scale=curtail_cost_factor
+            )
 
         # Solar, wind, and import curtailment penalties
         nondispatch_tuples = [
@@ -401,11 +343,9 @@ class SystemBuilder(ComponentBuilder):
                 contract_costs=self.inputs.contract_costs,
                 hours_per_step=self.hours_per_step,
             )
-            self.must_take_curtail_penalty_expr += curtail_cost_factor * var_dict.prod(
-                nondispatch_penalty_cost_coeffs
+            set_var_obj_coeffs(
+                var_dict, nondispatch_penalty_cost_coeffs, scale=curtail_cost_factor
             )
-
-        return self.must_take_curtail_penalty_expr
 
     def _add_nondispatchable_unit_curtailment(
         self,

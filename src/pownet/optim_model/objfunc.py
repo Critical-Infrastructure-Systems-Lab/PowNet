@@ -79,3 +79,20 @@ def get_marginal_cost_coeff(
         for t in timesteps
         for unit in units
     }
+
+
+def set_var_obj_coeffs(
+    variables: dict,
+    coeffs: dict,
+    scale: float = 1.0,
+) -> None:
+    """Assign linear objective coefficients directly on decision variables."""
+    for key, coeff in coeffs.items():
+        if key in variables:
+            variables[key].Obj = coeff * scale
+
+
+def set_uniform_obj_coeff(variables: dict, coeff: float) -> None:
+    """Assign the same linear objective coefficient to every variable in a mapping."""
+    for var in variables.values():
+        var.Obj = coeff

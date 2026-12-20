@@ -23,17 +23,15 @@ class MinimalConcreteBuilder(ComponentBuilder):
         """Mock implementation."""
         pass
 
-    def get_fixed_objective_terms(self) -> MagicMock:  # Actual type is gp.LinExpr
+    def set_fixed_objective_coeffs(self) -> None:
         """Mock implementation."""
-        return MagicMock(name="MockLinExpr_fixed")
+        pass
 
-    def get_variable_objective_terms(
-        self, step_k: int, **kwargs
-    ) -> MagicMock:  # Actual type is gp.LinExpr
+    def update_variable_objective_coeffs(self, step_k: int) -> None:
         """Mock implementation."""
-        return MagicMock(name="MockLinExpr_variable")
+        pass
 
-    def add_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
+    def add_constraints(self, step_k: int, init_conds: dict) -> None:
         """Mock implementation."""
         pass
 
@@ -41,7 +39,7 @@ class MinimalConcreteBuilder(ComponentBuilder):
         """Mock implementation."""
         pass
 
-    def update_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
+    def update_constraints(self, step_k: int, init_conds: dict) -> None:
         """Mock implementation."""
         pass
 
@@ -59,21 +57,21 @@ class IncompleteBuilder(ComponentBuilder):
     def add_variables(self, step_k: int) -> None:
         pass
 
-    def get_fixed_objective_terms(self) -> MagicMock:
-        return MagicMock(name="MockLinExpr_fixed_incomplete")
+    def set_fixed_objective_coeffs(self) -> None:
+        pass
 
-    # Missing: get_variable_objective_terms, add_constraints, etc.
+    # Missing: update_variable_objective_coeffs, add_constraints, etc.
     def get_variables(self) -> dict[str, MagicMock]:
         return {"mock_var_incomplete": MagicMock(name="MockTupleDict_incomplete")}
 
     # To make it instantiable for other tests, we would need to implement all other abstract methods.
     # For this test, we want it to remain abstract.
     @abstractmethod  # Explicitly mark remaining methods as abstract if not implemented
-    def get_variable_objective_terms(self, step_k: int, **kwargs) -> MagicMock:
+    def update_variable_objective_coeffs(self, step_k: int) -> None:
         pass
 
     @abstractmethod
-    def add_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
+    def add_constraints(self, step_k: int, init_conds: dict) -> None:
         pass
 
     @abstractmethod
@@ -81,7 +79,7 @@ class IncompleteBuilder(ComponentBuilder):
         pass
 
     @abstractmethod
-    def update_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
+    def update_constraints(self, step_k: int, init_conds: dict) -> None:
         pass
 
 
@@ -183,8 +181,8 @@ class TestComponentBuilder(unittest.TestCase):
         expected_abstract_methods = frozenset(
             {  # Use frozenset for direct comparison
                 "add_variables",
-                "get_fixed_objective_terms",
-                "get_variable_objective_terms",
+                "set_fixed_objective_coeffs",
+                "update_variable_objective_coeffs",
                 "add_constraints",
                 "update_variables",
                 "update_constraints",

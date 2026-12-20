@@ -12,4 +12,6 @@ from .objfunc import (
     get_thermal_opex_coeff,
     get_thermal_startup_coeff,
     get_marginal_cost_coeff,
+    set_var_obj_coeffs,
+    set_uniform_obj_coeff,
 )

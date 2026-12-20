@@ -10,7 +10,7 @@ from ..optim_model.variable_func import (
     add_var_with_variable_ub,
     update_var_with_variable_ub,
 )
-from ..optim_model.objfunc import get_marginal_cost_coeff
+from ..optim_model.objfunc import get_marginal_cost_coeff, set_var_obj_coeffs
 from ..optim_model.constraints import nondispatch_constr
 
 
@@ -65,12 +65,6 @@ class NonDispatchUnitBuilder(ComponentBuilder):
 
         self.pimp = gp.tupledict()  # import
         self.uimp = gp.tupledict()
-
-        # Fixed objective terms
-        self.total_fixed_objective = gp.LinExpr()
-
-        # Variable objective terms
-        self.total_energy_cost = gp.LinExpr()
 
         # Constraints
         self.c_hourly_solar_ub = gp.tupledict()
@@ -147,35 +141,17 @@ class NonDispatchUnitBuilder(ComponentBuilder):
         self.registry.pwind = self.pwind
         self.registry.pimp = self.pimp
 
-    def get_fixed_objective_terms(self) -> gp.LinExpr:
+    def set_fixed_objective_coeffs(self) -> None:
         """Non-dispatchable units have no fixed objective terms."""
-        return self.total_fixed_objective
+        return
 
-    def get_variable_objective_terms(self, step_k: int) -> gp.LinExpr:
-        """Calculate the variable objective terms for non-dispatchable units.
-
-        Args:
-            step_k (int): The current simulation step.
-
-        Returns:
-            gp.LinExpr: The variable objective terms.
-        """
-        # Energy cost is calculated based on the marginal cost of the units.
+    def update_variable_objective_coeffs(self, step_k: int) -> None:
+        """Update time-dependent marginal energy cost coefficients for non-dispatchable units."""
         energy_cost_tuples = [
-            (
-                self.psolar,
-                self.inputs.solar_units,
-            ),
-            (
-                self.pwind,
-                self.inputs.wind_units,
-            ),
-            (
-                self.pimp,
-                self.inputs.import_units,
-            ),
+            (self.psolar, self.inputs.solar_units),
+            (self.pwind, self.inputs.wind_units),
+            (self.pimp, self.inputs.import_units),
         ]
-        self.total_energy_cost = gp.LinExpr()
         for var_dict, units in energy_cost_tuples:
             energy_cost_coeffs = get_marginal_cost_coeff(
                 step_k=step_k,
@@ -185,9 +161,7 @@ class NonDispatchUnitBuilder(ComponentBuilder):
                 contract_costs=self.inputs.contract_costs,
                 hours_per_step=self.hours_per_step,
             )
-            self.total_energy_cost.add(var_dict.prod(energy_cost_coeffs))
-
-        return self.total_energy_cost
+            set_var_obj_coeffs(var_dict, energy_cost_coeffs)
 
     def _add_unit_link_pu(self) -> None:
         """Add constraints to link the dispatch variable and the unit status variable.

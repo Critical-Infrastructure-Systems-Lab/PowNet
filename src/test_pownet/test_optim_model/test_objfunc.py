@@ -200,6 +200,23 @@ class TestObjectiveFunctions(unittest.TestCase):
         )
         self.assertEqual(actual_coeffs, expected_coeffs)
 
+    def test_set_var_obj_coeffs_and_uniform(self):
+        class DummyVar:
+            def __init__(self):
+                self.Obj = 0.0
+
+        v1, v2, v3 = DummyVar(), DummyVar(), DummyVar()
+        variables = {("u1", 1): v1, ("u2", 1): v2, ("u3", 1): v3}
+        objfunc.set_var_obj_coeffs(
+            variables, {("u1", 1): 10.0, ("u2", 1): 20.0, ("missing", 1): 99.0}, scale=0.5
+        )
+        self.assertEqual(v1.Obj, 5.0)
+        self.assertEqual(v2.Obj, 10.0)
+        self.assertEqual(v3.Obj, 0.0)
+
+        objfunc.set_uniform_obj_coeff(variables, 1000.0)
+        self.assertEqual([v1.Obj, v2.Obj, v3.Obj], [1000.0, 1000.0, 1000.0])
+
 
 if __name__ == "__main__":
     unittest.main()

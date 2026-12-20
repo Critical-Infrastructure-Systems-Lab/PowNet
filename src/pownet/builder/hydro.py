@@ -10,7 +10,7 @@ from ..optim_model.variable_func import (
     add_var_with_variable_ub,
     update_var_with_variable_ub,
 )
-from ..optim_model.objfunc import get_marginal_cost_coeff
+from ..optim_model.objfunc import get_marginal_cost_coeff, set_var_obj_coeffs
 from ..optim_model.constraints import nondispatch_constr
 
 
@@ -55,12 +55,6 @@ class HydroUnitBuilder(ComponentBuilder):
         self.weekly_phydro = gp.tupledict()
 
         self.uhydro = gp.tupledict()
-
-        # Fixed objective terms
-        self.total_fixed_objective_expr = gp.LinExpr()
-
-        # Variable objective terms
-        self.total_energy_cost_expr = gp.LinExpr()
 
         # Constraints
         self.c_hourly_hydro_ub = gp.tupledict()
@@ -129,21 +123,12 @@ class HydroUnitBuilder(ComponentBuilder):
 
         self.registry.phydro = self.phydro
 
-    def get_fixed_objective_terms(self) -> gp.LinExpr:
+    def set_fixed_objective_coeffs(self) -> None:
         """Hydropower units have no fixed objective terms."""
-        return self.total_fixed_objective_expr
+        return
 
-    def get_variable_objective_terms(self, step_k: int) -> gp.LinExpr:
-        """Get variable objective terms for hydro units.
-
-        Args:
-            step_k (int): Current time step.
-
-        Returns:
-            gp.LinExpr: The variable objective terms for hydro units.
-        """
-
-        # --- Energy cost
+    def update_variable_objective_coeffs(self, step_k: int) -> None:
+        """Update time-dependent marginal energy cost coefficients for hydro units."""
         energy_cost_coeffs = get_marginal_cost_coeff(
             step_k=step_k,
             timesteps=self.timesteps,
@@ -152,9 +137,7 @@ class HydroUnitBuilder(ComponentBuilder):
             contract_costs=self.inputs.contract_costs,
             hours_per_step=self.hours_per_step,
         )
-        self.total_energy_cost_expr = self.phydro.prod(energy_cost_coeffs)
-
-        return self.total_energy_cost_expr
+        set_var_obj_coeffs(self.phydro, energy_cost_coeffs)
 
     def add_constraints(self, step_k: int, init_conds: dict) -> None:
         # Hourly upper bound
