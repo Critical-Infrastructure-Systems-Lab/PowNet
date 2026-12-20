@@ -1,24 +1,18 @@
-"""basebuilder.py: This module defines the abstract base class for component builders in the Pownet framework."""
+"""basebuilder.py: Abstract base class for component builders in the PowNet framework."""
 
 from abc import ABC, abstractmethod
 
-import gurobipy as gp
-
 from ..input import SystemInput
+from ..optim_model.backend import SolverBackend
 from .registry import VariableRegistry
 
 
 class ComponentBuilder(ABC):
-    """
-    Abstract base class for component builders in the Pownet framework.
-
-    This class defines the interface for building components, which includes methods for
-    creating a model, adding variables, constraints, and objectives to the model.
-    """
+    """Abstract base class for component builders in the PowNet framework."""
 
     def __init__(
         self,
-        model: gp.Model,
+        model: SolverBackend,
         inputs: SystemInput,
         registry: VariableRegistry | None = None,
     ):
@@ -56,5 +50,5 @@ class ComponentBuilder(ABC):
         pass
 
     @abstractmethod
-    def get_variables(self) -> dict[str, gp.tupledict]:
+    def get_variables(self) -> dict[str, dict]:
         pass

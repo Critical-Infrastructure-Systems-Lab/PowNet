@@ -1,13 +1,8 @@
-"""builder.py: This module contains the ModelBuilder class, which is responsible
-for constructing and updating the optimization model for the power system.
-"""
+"""model_builder.py: ModelBuilder constructs and updates the optimization model for the power system."""
 
 from ..input import SystemInput
-
-from gurobipy import GRB
-import gurobipy as gp
-
 from ..optim_model import PowerSystemModel
+from ..optim_model.backend import SolverBackend, create_backend
 from ..builder.basebuilder import ComponentBuilder
 from ..builder.registry import VariableRegistry
 from ..builder.thermal import ThermalUnitBuilder
@@ -18,13 +13,16 @@ from ..builder.system import SystemBuilder
 
 
 class ModelBuilder:
-    def __init__(self, inputs: SystemInput) -> None:
+    def __init__(self, inputs: SystemInput, solver: str = "gurobi") -> None:
         self.inputs = inputs
-        self.model: gp.Model = gp.Model(self.inputs.model_id)
-        self.model.ModelSense = GRB.MINIMIZE
+        self.solver = solver
+        self.model: SolverBackend = create_backend(
+            solver=solver, name=self.inputs.model_id
+        )
+        self.model.set_minimize()
         self.registry: VariableRegistry = VariableRegistry()
 
-        # Instantiate specialized builders sharing the model, inputs, and variable registry
+        # Instantiate specialized builders sharing the backend, inputs, and variable registry
         self.thermal_builder = ThermalUnitBuilder(
             self.model, self.inputs, self.registry
         )
@@ -44,58 +42,39 @@ class ModelBuilder:
             self.storage_builder,
             self.system_builder,
         ]
+        self.power_system_model: PowerSystemModel = PowerSystemModel(self.model)
 
     def build(self, step_k: int, init_conds: dict[str, dict]) -> PowerSystemModel:
         """Build the initial optimization model by delegating to specialized builders."""
-
-        ###########################################
-        # Add variables
-        ###########################################
         for builder in self.builders:
             builder.add_variables(step_k=step_k)
 
-        ###########################################
-        # Set Objective Function Coefficients
-        ###########################################
         for builder in self.builders:
             builder.set_fixed_objective_coeffs()
         for builder in self.builders:
             builder.update_variable_objective_coeffs(step_k=step_k)
 
-        ###########################################
-        # Add Constraints
-        ###########################################
         for builder in self.builders:
             builder.add_constraints(step_k=step_k, init_conds=init_conds)
 
         self.model.update()
-        return PowerSystemModel(self.model)
+        return self.power_system_model
 
     def update(self, step_k: int, init_conds: dict[str, dict]) -> PowerSystemModel:
         """Update the existing model for a new step_k by delegating to specialized builders."""
-
-        ###########################################
-        # Update variables
-        ###########################################
         for builder in self.builders:
             builder.update_variables(step_k=step_k)
 
-        ###########################################
-        # Update Objective Function Coefficients
-        ###########################################
         for builder in self.builders:
             builder.update_variable_objective_coeffs(step_k=step_k)
 
-        ###########################################
-        # Update Constraints
-        ###########################################
         for builder in self.builders:
             builder.update_constraints(step_k=step_k, init_conds=init_conds)
 
         self.model.update()
-        return PowerSystemModel(self.model)
+        return self.power_system_model
 
-    def get_phydro(self) -> gp.tupledict:
+    def get_phydro(self) -> dict:
         """Get the hydro power variable from the model."""
         return self.hydro_builder.phydro
 
@@ -105,4 +84,4 @@ class ModelBuilder:
         """Update the daily hydro capacity in the model."""
         self.hydro_builder.update_daily_hydropower_capacity(step_k, new_capacity)
         self.model.update()
-        return PowerSystemModel(self.model)
+        return self.power_system_model

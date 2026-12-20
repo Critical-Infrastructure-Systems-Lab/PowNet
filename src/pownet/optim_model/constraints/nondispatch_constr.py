@@ -1,121 +1,84 @@
 """nondispatch_constr.py: Constraints for non-dispatchable units."""
 
-import gurobipy as gp
+from typing import Any
+
 import pandas as pd
+
+from ..backend import SolverBackend, ensure_backend
+
+
+def _set_rhs(constr: Any, rhs: float, model: SolverBackend | None) -> None:
+    if model is not None and isinstance(model, SolverBackend):
+        model.set_constr_rhs(constr, rhs)
+    else:
+        constr.RHS = rhs
 
 
 def add_c_hourly_unit_ub(
-    model: gp.Model,
-    pdispatch: gp.tupledict,
+    model: Any,
+    pdispatch: dict,
     unit_type: str,
     timesteps: range,
     units: list,
     contracted_capacity_dict: dict[str, float],
-) -> gp.tupledict:
-    """
-    Add constraints to define the hourly availability of non-dispatchable units. This is limited by the
-    contracted_capacity
-
-    Args:
-        model (gp.Model): The optimization model.
-        pdispatch (gp.tupledict): The dispatch variable.
-        unit_type (str): The type of unit ("wind", "solar", "hydro", "import").
-        timesteps (range): The range of timesteps.
-        units (list): The list of units.
-        contracted_capacity_dict (dict[str, float]): The contracted capacity of the unit.
-
-    Returns:
-        gp.tupledict: The constraints linking the dispatch variable and the unit status variable.
-    """
-    return model.addConstrs(
-        (
-            pdispatch[unit, t] <= contracted_capacity_dict[unit]
+) -> dict:
+    """Add constraints limiting hourly availability by contracted capacity."""
+    backend = ensure_backend(model)
+    return backend.add_constrs(
+        {
+            (unit, t): pdispatch[unit, t] <= contracted_capacity_dict[unit]
             for unit in units
             for t in timesteps
-        ),
+        },
         name=f"hourly_{unit_type}_ub",
     )
 
 
 def add_c_link_unit_pu(
-    model: gp.Model,
-    pdispatch: gp.tupledict,
-    u: gp.tupledict,
+    model: Any,
+    pdispatch: dict,
+    u: dict,
     unit_type: str,
     timesteps: range,
     units: list,
     contracted_capacity_dict: dict[str, float],
-) -> gp.tupledict:
-    """
-    Add constraints to link the dispatch variable and the unit status variable.
-    The dispatch variable is limited by the unit status variable and the maximum
-    dispatch of the unit (contracted capacity).
-
-    Args:
-        model (gp.Model): The optimization model.
-        pdispatch (gp.tupledict): The dispatch variable.
-        u (gp.tupledict): The unit status variable.
-        unit_type (str): The type of unit ("wind", "solar", "hydro", "import").
-        timesteps (range): The range of timesteps.
-        units (list): The list of units.
-        contracted_capacity_dict (dict[str, float]): The contracted capacity of the unit.
-
-    Returns:
-        gp.tupledict: The constraints linking the dispatch variable and the unit status variable.
-    """
-    return model.addConstrs(
-        (
-            pdispatch[unit, t] <= u[unit, t] * contracted_capacity_dict[unit]
+) -> dict:
+    """Link dispatch variable and unit status variable by contracted capacity."""
+    backend = ensure_backend(model)
+    return backend.add_constrs(
+        {
+            (unit, t): pdispatch[unit, t] <= u[unit, t] * contracted_capacity_dict[unit]
             for unit in units
             for t in timesteps
-        ),
+        },
         name=f"link_{unit_type}_pu",
     )
 
 
 def add_c_hydro_limit_daily(
-    model: gp.Model,
-    phydro: gp.tupledict,
+    model: Any,
+    phydro: dict,
     step_k: int,
     sim_horizon: int,
     hydro_units: list,
     hydro_capacity: pd.DataFrame,
     hours_per_step: int = 24,
-) -> gp.tupledict:
-    """
-    Add constraints to limit hydropower by the daily amount. The sum of dispatch variables
-    for each hydro unit over a 24-hour period must be less than or equal to the daily capacity.
-
-    Args:
-        model (gp.Model): The optimization model
-        phydro (gp.tupledict): The power output of hydro units
-        step_k (int): The current iteration
-        sim_horizon (int): The simulation horizon
-        hydro_units (list): The list of hydro units
-        hydro_capacity (pd.DataFrame): The daily capacity of the hydro unit
-
-    Returns:
-        gp.tupledict: The constraints for the daily hydro limit
-
-    Raises:
-        ValueError: If the simulation horizon is not divisible by 24
-
-    """
-    # When formulating with daily hydropower, sim_horizon must be divisible
-    # by 24 because the hydro_capacity is daily.
+) -> dict:
+    """Limit hydropower by daily energy capacity over each 24-hour period."""
     if sim_horizon % 24 != 0:
         raise ValueError(
             "The simulation horizon must be divisible by 24 when using daily hydropower capacity."
         )
-    constraints = gp.tupledict()
+    backend = ensure_backend(model)
+    constraints = backend.new_dict()
     max_day = sim_horizon // 24
     start_day = 1 + (step_k - 1) * (hours_per_step // 24)
     for day in range(start_day, start_day + max_day):
         for hydro_unit in hydro_units:
             current_day = day - start_day + 1
             cname = f"hydro_limit_daily[{hydro_unit},{current_day}]"
-            constraints[cname] = model.addConstr(
-                gp.quicksum(
+            constraints[cname] = backend.add_constr(
+                backend.qsum(
                     phydro[hydro_unit, t]
                     for t in range(1 + (current_day - 1) * 24, current_day * 24 + 1)
                 )
@@ -126,12 +89,13 @@ def add_c_hydro_limit_daily(
 
 
 def update_c_hydro_limit_daily(
-    constrs: gp.tupledict,
+    constrs: dict,
     step_k: int,
     sim_horizon: int,
     hydro_units: list,
     hydro_capacity: pd.DataFrame,
     hours_per_step: int = 24,
+    model: SolverBackend | None = None,
 ) -> None:
     """Update RHS of daily hydropower limit constraints in place from a DataFrame."""
     max_day = sim_horizon // 24
@@ -139,57 +103,39 @@ def update_c_hydro_limit_daily(
     for day in range(start_day, start_day + max_day):
         current_day = day - start_day + 1
         for hydro_unit in hydro_units:
-            constrs[f"hydro_limit_daily[{hydro_unit},{current_day}]"].RHS = (
-                hydro_capacity.loc[day, hydro_unit]
+            _set_rhs(
+                constrs[f"hydro_limit_daily[{hydro_unit},{current_day}]"],
+                hydro_capacity.loc[day, hydro_unit],
+                model,
             )
 
 
 def add_c_hydro_limit_daily_dict(
-    model: gp.Model,
-    phydro: gp.tupledict,
+    model: Any,
+    phydro: dict,
     step_k: int,
     sim_horizon: int,
     hydro_units: list,
     hydro_capacity_dict: dict[tuple[str, int], float],
     hours_per_step: int = 24,
-) -> gp.tupledict:
-    """
-    Add constraints to limit hydropower by the daily amount. The sum of dispatch variables
-    for each hydro unit over a 24-hour period must be less than or equal to the daily capacity.
-
-    Args:
-        model (gp.Model): The optimization model
-        phydro (gp.tupledict): The power output of hydro units
-        step_k (int): The current iteration
-        sim_horizon (int): The simulation horizon
-        hydro_units (list): The list of hydro units
-        hydro_capacity_dict: The daily capacity of the hydro unit
-
-    Returns:
-        gp.tupledict: The constraints for the daily hydro limit
-
-    Raises:
-        ValueError: If the simulation horizon is not divisible by 24
-
-    """
+) -> dict:
+    """Limit hydropower by daily energy capacity supplied as a dictionary."""
     if len(hydro_units) == 0:
-        return gp.tupledict()
-
-    # When formulating with daily hydropower, sim_horizon must be divisible
-    # by 24 because the hydro_capacity is daily.
+        return {}
     if sim_horizon % 24 != 0:
         raise ValueError(
             "The simulation horizon must be divisible by 24 when using daily hydropower capacity."
         )
-    constraints = gp.tupledict()
+    backend = ensure_backend(model)
+    constraints = backend.new_dict()
     max_day = sim_horizon // 24
     start_day = 1 + (step_k - 1) * (hours_per_step // 24)
     for day in range(start_day, start_day + max_day):
         for hydro_unit in hydro_units:
             current_day = day - start_day + 1
             cname = f"hydro_limit_daily[{hydro_unit},{current_day}]"
-            constraints[cname] = model.addConstr(
-                gp.quicksum(
+            constraints[cname] = backend.add_constr(
+                backend.qsum(
                     phydro[hydro_unit, t]
                     for t in range(1 + (current_day - 1) * 24, current_day * 24 + 1)
                 )
@@ -200,12 +146,13 @@ def add_c_hydro_limit_daily_dict(
 
 
 def update_c_hydro_limit_daily_dict(
-    constrs: gp.tupledict,
+    constrs: dict,
     step_k: int,
     sim_horizon: int,
     hydro_units: list,
     hydro_capacity_dict: dict[tuple[str, int], float],
     hours_per_step: int = 24,
+    model: SolverBackend | None = None,
 ) -> None:
     """Update RHS of daily hydropower limit constraints in place from a dict."""
     if len(hydro_units) == 0:
@@ -215,45 +162,26 @@ def update_c_hydro_limit_daily_dict(
     for day in range(start_day, start_day + max_day):
         current_day = day - start_day + 1
         for hydro_unit in hydro_units:
-            constrs[f"hydro_limit_daily[{hydro_unit},{current_day}]"].RHS = (
-                hydro_capacity_dict[hydro_unit, day]
+            _set_rhs(
+                constrs[f"hydro_limit_daily[{hydro_unit},{current_day}]"],
+                hydro_capacity_dict[hydro_unit, day],
+                model,
             )
 
 
 def add_c_hydro_limit_weekly(
-    model: gp.Model,
-    phydro: gp.tupledict,
+    model: Any,
+    phydro: dict,
     step_k: int,
     sim_horizon: int,
     hydro_units: list,
     hydro_capacity: pd.DataFrame,
     hydro_capacity_min: pd.DataFrame,
     hours_per_step: int = 168,
-) -> gp.tupledict:
-    """
-    Defines the weekly limit (lower and upper bounds) of hydro generation.
-    Assumes that a certain amount of water is available for hydropower generation each day.
-
-    Args:
-        model (gp.Model): The optimization model
-        phydro (gp.tupledict): The power output of hydro units
-        step_k (int): The current iteration
-        sim_horizon (int): The simulation horizon
-        hydro_units (list): The list of hydro units
-        hydro_capacity (pd.DataFrame): The capacity of the hydro unit
-
-    Returns:
-        gp.tupledict: The constraints for the weekly hydro limit
-
-    Raises:
-        ValueError: If the simulation horizon is not divisible by 24
-
-    """
+) -> dict:
+    """Define weekly lower and upper energy limits for hydro generation."""
     if len(hydro_units) == 0:
-        return gp.tupledict()
-
-    # When formulating with weekly hydropower, sim_horizon must be divisible
-    # by 168 because the hydro_capacity is weekly.
+        return {}
     if sim_horizon % 168 != 0:
         raise ValueError(
             "The simulation horizon must be divisible by 168 when using weekly hydropower capacity."
@@ -262,7 +190,8 @@ def add_c_hydro_limit_weekly(
         raise ValueError(
             "hours_per_step must be divisible by 168 when using weekly hydropower capacity."
         )
-    constraints = gp.tupledict()
+    backend = ensure_backend(model)
+    constraints = backend.new_dict()
     max_week = sim_horizon // 168
     start_week = 1 + (step_k - 1) * (hours_per_step // 168)
     for week in range(start_week, start_week + max_week):
@@ -271,9 +200,8 @@ def add_c_hydro_limit_weekly(
             cname_min = f"hydro_limit_weekly_lb[{hydro_unit},{week}]"
             current_week = week - start_week + 1
 
-            # Upper bound constraint
-            constraints[cname] = model.addConstr(
-                gp.quicksum(
+            constraints[cname] = backend.add_constr(
+                backend.qsum(
                     phydro[hydro_unit, t]
                     for t in range(1 + (current_week - 1) * 168, current_week * 168 + 1)
                 )
@@ -281,9 +209,8 @@ def add_c_hydro_limit_weekly(
                 name=cname,
             )
 
-            # Lower bound constraint
-            constraints[cname_min] = model.addConstr(
-                gp.quicksum(
+            constraints[cname_min] = backend.add_constr(
+                backend.qsum(
                     phydro[hydro_unit, t]
                     for t in range(1 + (current_week - 1) * 168, current_week * 168 + 1)
                 )

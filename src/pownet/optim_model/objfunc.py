@@ -85,14 +85,21 @@ def set_var_obj_coeffs(
     variables: dict,
     coeffs: dict,
     scale: float = 1.0,
+    model=None,
 ) -> None:
     """Assign linear objective coefficients directly on decision variables."""
+    if model is not None and hasattr(model, "set_var_costs"):
+        model.set_var_costs(variables, coeffs, scale=scale)
+        return
     for key, coeff in coeffs.items():
         if key in variables:
             variables[key].Obj = coeff * scale
 
 
-def set_uniform_obj_coeff(variables: dict, coeff: float) -> None:
+def set_uniform_obj_coeff(variables: dict, coeff: float, model=None) -> None:
     """Assign the same linear objective coefficient to every variable in a mapping."""
+    if model is not None and hasattr(model, "set_uniform_cost"):
+        model.set_uniform_cost(variables, coeff)
+        return
     for var in variables.values():
         var.Obj = coeff

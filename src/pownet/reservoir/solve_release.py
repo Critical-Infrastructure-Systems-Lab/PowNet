@@ -4,8 +4,9 @@ solve_release.py: Functions to solve the release given other values from a reser
 
 import math
 
-import gurobipy as gp
 import pandas as pd
+
+from ..optim_model.backend import INF, VarType, create_backend
 
 
 def solve_release_from_target_storage(
@@ -18,6 +19,7 @@ def solve_release_from_target_storage(
     target_storage: pd.Series,
     minflow: pd.Series,
     total_inflow: pd.Series,
+    solver: str = "gurobi",
 ) -> tuple[pd.Series, pd.Series, pd.Series, float]:
     """Build an optimization problem to find the optimal release from the reservoir.
     The objective is to minimize the storage deviation from the target storage with L1 norm.
@@ -34,162 +36,153 @@ def solve_release_from_target_storage(
     CONSTRAINTS:
 
     """
-    model = gp.Model(f"match_storage_{reservoir_name}")
-    model.setParam("OutputFlag", 0)
+    model = create_backend(solver=solver, name=f"match_storage_{reservoir_name}")
+    try:
+        timesteps = range(start_day, end_day + 1)
 
-    timesteps = range(start_day, end_day + 1)
-
-    # Create the decision variables
-    release_vars = model.addVars(
-        timesteps,
-        lb=0,
-        ub=max_release,
-        name="release",
-    )
-    spill_vars = model.addVars(
-        timesteps,
-        lb=0,
-        name="spill",
-    )
-    storage_vars = model.addVars(
-        timesteps,
-        lb=0,
-        ub=max_storage,
-        name="storage",
-    )
-    # The deviation from target storage is represented by sbar
-    sbar = model.addVars(
-        timesteps,
-        lb=0,
-        name="sbar",
-    )
-
-    """
-    Linearize spills[day] = max(0, spill_bar[day]) with tight big-M bounds:
-      spill_bar[day] = prev_storage + total_inflow[day] - release[day] - max_storage
-      is_spilling[day] in {0, 1}:
-        spill[day] >= 0
-        spill[day] >= spill_bar[day]
-        spill[day] <= spill_bar[day] + M_neg * (1 - is_spilling[day])
-        spill[day] <= M_pos * is_spilling[day]
-    This is mathematically equivalent to gp.max_(0, spill_bar[day]) without using
-    Gurobi-specific general constraints, enabling native HiGHS MILP support.
-    """
-    spill_bar = model.addVars(
-        timesteps,
-        lb=-gp.GRB.INFINITY,
-        name="spill_bar",
-    )
-    is_spilling = model.addVars(
-        timesteps,
-        vtype=gp.GRB.BINARY,
-        name="is_spilling",
-    )
-
-    # Create the objective function
-    model.setObjective(
-        gp.quicksum(sbar[day] + spill_vars[day] for day in timesteps),
-        sense=gp.GRB.MINIMIZE,
-    )
-
-    # Lower and upper bounds for the storage deviation are defined by sbar
-    model.addConstrs(
-        (
-            -1 * sbar[day] <= target_storage[day] - storage_vars[day]
-            for day in timesteps
-        ),
-        name="c_min_sbar",
-    )
-    model.addConstrs(
-        (target_storage[day] - storage_vars[day] <= sbar[day] for day in timesteps),
-        name="c_max_sbar",
-    )
-    # Minimum release has not been enforced when defining
-    # the variable.
-    model.addConstrs(
-        (release_vars[day] >= minflow[day] for day in timesteps),
-        name="c_min_release",
-    )
-
-    # Define spill_bar and linearized spill == max(0, spill_bar)
-    for day in timesteps:
-        prev_storage = initial_storage if day == start_day else storage_vars[day - 1]
-        prev_storage_max = (
-            max(initial_storage, max_storage) if day == start_day else max_storage
+        # Create the decision variables
+        release_vars = model.add_vars(
+            timesteps,
+            lb=0.0,
+            ub=max_release,
+            name="release",
         )
-        m_pos = max(0.0, prev_storage_max + total_inflow[day] - minflow[day] - max_storage)
-        m_neg = max(0.0, max_storage + max_release - total_inflow[day])
-
-        model.addConstr(
-            spill_bar[day]
-            == prev_storage + total_inflow[day] - release_vars[day] - max_storage,
-            name=f"c_define_spill_bar[{day}]",
+        spill_vars = model.add_vars(
+            timesteps,
+            lb=0.0,
+            name="spill",
         )
-        model.addConstr(
-            spill_vars[day] >= spill_bar[day],
-            name=f"c_spill_lb[{day}]",
+        storage_vars = model.add_vars(
+            timesteps,
+            lb=0.0,
+            ub=max_storage,
+            name="storage",
         )
-        model.addConstr(
-            spill_vars[day] <= spill_bar[day] + m_neg * (1 - is_spilling[day]),
-            name=f"c_spill_ub_bar[{day}]",
-        )
-        model.addConstr(
-            spill_vars[day] <= m_pos * is_spilling[day],
-            name=f"c_spill_ub_zero[{day}]",
+        # The deviation from target storage is represented by sbar
+        sbar = model.add_vars(
+            timesteps,
+            lb=0.0,
+            name="sbar",
         )
 
-    # The storage at the start day is the initial storage
-    model.addConstr(
-        (
+        # Linearize spills[day] = max(0, spill_bar[day]) with tight big-M bounds
+        spill_bar = model.add_vars(
+            timesteps,
+            lb=-INF,
+            name="spill_bar",
+        )
+        is_spilling = model.add_vars(
+            timesteps,
+            vtype=VarType.BINARY,
+            name="is_spilling",
+        )
+
+        # Create the objective function
+        model.set_objective(
+            model.qsum(sbar[day] + spill_vars[day] for day in timesteps),
+            sense="min",
+        )
+
+        # Lower and upper bounds for the storage deviation are defined by sbar
+        model.add_constrs(
+            {
+                day: -1 * sbar[day] <= target_storage[day] - storage_vars[day]
+                for day in timesteps
+            },
+            name="c_min_sbar",
+        )
+        model.add_constrs(
+            {
+                day: target_storage[day] - storage_vars[day] <= sbar[day]
+                for day in timesteps
+            },
+            name="c_max_sbar",
+        )
+        # Minimum release
+        model.add_constrs(
+            {day: release_vars[day] >= minflow[day] for day in timesteps},
+            name="c_min_release",
+        )
+
+        # Define spill_bar and linearized spill == max(0, spill_bar)
+        for day in timesteps:
+            prev_storage = (
+                initial_storage if day == start_day else storage_vars[day - 1]
+            )
+            prev_storage_max = (
+                max(initial_storage, max_storage) if day == start_day else max_storage
+            )
+            m_pos = max(
+                0.0, prev_storage_max + total_inflow[day] - minflow[day] - max_storage
+            )
+            m_neg = max(0.0, max_storage + max_release - total_inflow[day])
+
+            model.add_constr(
+                spill_bar[day]
+                == prev_storage + total_inflow[day] - release_vars[day] - max_storage,
+                name=f"c_define_spill_bar[{day}]",
+            )
+            model.add_constr(
+                spill_vars[day] >= spill_bar[day],
+                name=f"c_spill_lb[{day}]",
+            )
+            model.add_constr(
+                spill_vars[day] <= spill_bar[day] + m_neg * (1 - is_spilling[day]),
+                name=f"c_spill_ub_bar[{day}]",
+            )
+            model.add_constr(
+                spill_vars[day] <= m_pos * is_spilling[day],
+                name=f"c_spill_ub_zero[{day}]",
+            )
+
+        # The storage at the start day is the initial storage
+        model.add_constr(
             storage_vars[start_day]
             == initial_storage
             + total_inflow[start_day]
             - release_vars[start_day]
-            - spill_vars[start_day]
-        ),
-        name="c_initial_storage",
-    )
+            - spill_vars[start_day],
+            name="c_initial_storage",
+        )
 
-    # Storage at other days
-    model.addConstrs(
-        (
-            storage_vars[day]
-            == storage_vars[day - 1]
-            + total_inflow[day]
-            - release_vars[day]
-            - spill_vars[day]
-            for day in range(start_day + 1, end_day + 1)
-        ),
-        name="c_storage",
-    )
+        # Storage at other days
+        model.add_constrs(
+            {
+                day: storage_vars[day]
+                == storage_vars[day - 1]
+                + total_inflow[day]
+                - release_vars[day]
+                - spill_vars[day]
+                for day in range(start_day + 1, end_day + 1)
+            },
+            name="c_storage",
+        )
 
-    # Solve the optimization problem
-    model.optimize()
+        model.update()
+        model.optimize(log_to_console=False)
 
-    # Check the status of the optimization
-    if model.status == gp.GRB.INFEASIBLE:
-        # Export IIS file if the problem is infeasible
-        model.computeIIS()
-        model.write(f"release_from_storage_{reservoir_name}.ilp")
-        raise Exception(f"Match storage is infeasible: {reservoir_name}")
+        if model.is_infeasible():
+            model.write_iis(".", f"release_from_storage_{reservoir_name}")
+            raise Exception(f"Match storage is infeasible: {reservoir_name}")
 
-    # Get the solution
-    opt_release = pd.Series(
-        [release_vars[i].x for i in release_vars],
-        name="release",
-        index=timesteps,
-    )
-    opt_spill = pd.Series(
-        [spill_vars[i].X for i in spill_vars],
-        name="spill",
-        index=timesteps,
-    )
-    opt_storage = pd.Series(
-        [storage_vars[i].X for i in storage_vars],
-        name="storage",
-        index=timesteps,
-    )
-    return opt_release, opt_spill, opt_storage, model.objVal
+        opt_release = pd.Series(
+            [model.get_var_value(release_vars[i]) for i in release_vars],
+            name="release",
+            index=timesteps,
+        )
+        opt_spill = pd.Series(
+            [model.get_var_value(spill_vars[i]) for i in spill_vars],
+            name="spill",
+            index=timesteps,
+        )
+        opt_storage = pd.Series(
+            [model.get_var_value(storage_vars[i]) for i in storage_vars],
+            name="storage",
+            index=timesteps,
+        )
+        return opt_release, opt_spill, opt_storage, model.get_objval()
+    finally:
+        model.dispose()
 
 
 def solve_release_from_dispatch(

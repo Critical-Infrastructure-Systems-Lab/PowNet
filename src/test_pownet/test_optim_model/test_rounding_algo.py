@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import MagicMock, patch, call
+import gurobipy as gp
 import numpy as np
 
 # Import the module to be tested
@@ -256,10 +257,10 @@ class TestRoundingAlgorithm(unittest.TestCase):
         mock_logger,
     ):
         """Test the main optimize_with_rounding function."""
-        initial_model = MagicMock(spec=rounding_algo.gp.Model)
+        initial_model = MagicMock(spec=gp.Model)
         initial_model.Params = MagicMock()
 
-        mock_relaxed_model = MagicMock(spec=rounding_algo.gp.Model)
+        mock_relaxed_model = MagicMock(spec=gp.Model)
         mock_relaxed_model.Params = MagicMock()
         initial_model.relax.return_value = mock_relaxed_model
 

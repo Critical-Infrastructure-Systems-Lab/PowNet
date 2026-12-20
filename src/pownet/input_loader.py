@@ -7,8 +7,6 @@ import json
 import os
 from typing import TYPE_CHECKING
 
-import gurobipy as gp
-from gurobipy import GRB
 import pandas as pd
 
 from .input_models import EdgeTimeSeries
@@ -208,7 +206,7 @@ class CsvInputLoader:
 
         indexed_nd = nondispatch_df.set_index("name")
         contracted_series = (
-            indexed_nd["contracted_capacity"].astype(float).replace(-1, GRB.INFINITY)
+            indexed_nd["contracted_capacity"].astype(float).replace(-1, float("inf"))
         )
         must_take_series = indexed_nd["must_take"]
 
@@ -231,7 +229,7 @@ class CsvInputLoader:
         if not transmission.empty:
             inputs.nodes = set(transmission.source).union(set(transmission.sink))
             indexed_tx = transmission.set_index(["source", "sink"])
-            inputs.edges = gp.tuplelist(indexed_tx.index.tolist())
+            inputs.edges = list(indexed_tx.index.tolist())
 
             susceptance_dict = indexed_tx["susceptance"].to_dict()
             line_cap_dict = indexed_tx["line_capacity"].to_dict()

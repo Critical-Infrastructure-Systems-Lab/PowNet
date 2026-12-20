@@ -3,9 +3,8 @@
 from .basebuilder import ComponentBuilder
 from .registry import VariableRegistry
 
-import gurobipy as gp
-
 from ..input import SystemInput
+from ..optim_model.backend import SolverBackend, VarType
 from ..optim_model import (
     add_var_with_variable_ub,
     update_var_with_variable_ub,
@@ -41,26 +40,26 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
 
     def __init__(
         self,
-        model: gp.Model,
+        model: SolverBackend,
         inputs: SystemInput,
         registry: VariableRegistry | None = None,
     ):
         super().__init__(model, inputs, registry)
 
         # Variables
-        self.pcharge = gp.tupledict()
-        self.pdischarge = gp.tupledict()
+        self.pcharge: dict = {}
+        self.pdischarge: dict = {}
 
-        self.charge_state = gp.tupledict()
-        self.ucharge = gp.tupledict()  # Charging indicator
-        self.udischarge = gp.tupledict()  # Discharging indicator
+        self.charge_state: dict = {}
+        self.ucharge: dict = {}  # Charging indicator
+        self.udischarge: dict = {}  # Discharging indicator
 
         # Constraints
-        self.c_link_ess_charge = gp.tupledict()
-        self.c_link_ess_discharge = gp.tupledict()
-        self.c_link_ess_state = gp.tupledict()
-        self.c_unit_ess_balance_init = gp.tupledict()
-        self.c_unit_ess_balance = gp.tupledict()
+        self.c_link_ess_charge: dict = {}
+        self.c_link_ess_discharge: dict = {}
+        self.c_link_ess_state: dict = {}
+        self.c_unit_ess_balance_init: dict = {}
+        self.c_unit_ess_balance: dict = {}
 
     def add_variables(self, step_k: int) -> None:
         """
@@ -83,7 +82,7 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
             setattr(
                 self,
                 varname,
-                self.model.addVars(
+                self.model.add_vars(
                     self.inputs.storage_units,
                     self.timesteps,
                     lb=0,
@@ -113,10 +112,10 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
             setattr(
                 self,
                 varname,
-                self.model.addVars(
+                self.model.add_vars(
                     self.inputs.storage_units,
                     self.timesteps,
-                    vtype=gp.GRB.BINARY,
+                    vtype=VarType.BINARY,
                     name=varname,
                 ),
             )
@@ -139,7 +138,7 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
             contract_costs=self.inputs.contract_costs,
             hours_per_step=self.hours_per_step,
         )
-        set_var_obj_coeffs(self.pdischarge, energy_cost_coeffs)
+        set_var_obj_coeffs(self.pdischarge, energy_cost_coeffs, model=self.model)
 
     def add_constraints(self, step_k: int, init_conds: dict) -> None:
         """Add constraints to the model.
@@ -217,6 +216,7 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
             step_k=step_k,
             capacity_df=self.inputs.ess_derated_capacity,
             hours_per_step=self.hours_per_step,
+            model=self.model,
         )
 
     def update_constraints(self, step_k: int, init_conds: dict) -> None:
@@ -234,9 +234,10 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
             units=self.inputs.storage_units,
             charge_state_init=init_conds["initial_charge_state"],
             self_discharge_rate=self.inputs.ess_self_discharge_rate,
+            model=self.model,
         )
 
-    def get_variables(self) -> dict[str, gp.tupledict]:
+    def get_variables(self) -> dict[str, dict]:
         """Return all variables in the energy storage unit builder.
 
         Returns:

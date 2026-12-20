@@ -3,10 +3,10 @@
 from .basebuilder import ComponentBuilder
 from .registry import VariableRegistry
 
-import gurobipy as gp
 import pandas as pd
 
 from ..input import SystemInput
+from ..optim_model.backend import SolverBackend, VarType
 from ..optim_model import (
     add_var_with_variable_ub,
     update_var_with_variable_ub,
@@ -52,7 +52,7 @@ class ThermalUnitBuilder(ComponentBuilder):
 
     def __init__(
         self,
-        model: gp.Model,
+        model: SolverBackend,
         inputs: SystemInput,
         registry: VariableRegistry | None = None,
     ) -> None:
@@ -64,36 +64,35 @@ class ThermalUnitBuilder(ComponentBuilder):
         self.thermal_min_capacity: dict[str, float] = inputs.thermal_min_capacity
 
         # Variables
-        self.pthermal = gp.tupledict()
-        self.vpower = gp.tupledict()
-        self.vpowerbar = gp.tupledict()
+        self.pthermal: dict = {}
+        self.vpower: dict = {}
+        self.vpowerbar: dict = {}
 
-        self.status = gp.tupledict()
-        self.startup = gp.tupledict()
-        self.shutdown = gp.tupledict()
+        self.status: dict = {}
+        self.startup: dict = {}
+        self.shutdown: dict = {}
 
-        self.spin = gp.tupledict()
+        self.spin: dict = {}
 
         # Constraints
-        self.c_link_uvw_init = gp.tupledict()
-        self.c_link_uvw = gp.tupledict()
-        self.c_link_pthermal = gp.tupledict()
-        # self.c_link_pu_lower = gp.tupledict() # Redundant with c_link_pthermal
-        self.c_link_pu_upper = gp.tupledict()
-        self.c_min_down_init = gp.tupledict()
-        self.c_min_up_init = gp.tupledict()
-        self.c_min_down = gp.tupledict()
-        self.c_min_up = gp.tupledict()
-        self.c_peak_down_bound = gp.tupledict()
-        self.c_peak_up_bound = gp.tupledict()
-        self.c_ramp_down_init = gp.tupledict()
-        self.c_ramp_up_init = gp.tupledict()
-        self.c_ramp_down = gp.tupledict()
-        self.c_ramp_up = gp.tupledict()
+        self.c_link_uvw_init: dict = {}
+        self.c_link_uvw: dict = {}
+        self.c_link_pthermal: dict = {}
+        self.c_link_pu_upper: dict = {}
+        self.c_min_down_init: dict = {}
+        self.c_min_up_init: dict = {}
+        self.c_min_down: dict = {}
+        self.c_min_up: dict = {}
+        self.c_peak_down_bound: dict = {}
+        self.c_peak_up_bound: dict = {}
+        self.c_ramp_down_init: dict = {}
+        self.c_ramp_up_init: dict = {}
+        self.c_ramp_down: dict = {}
+        self.c_ramp_up: dict = {}
 
         # The following constraints are mutually exclusive
-        self.c_link_spin = gp.tupledict()
-        self.c_link_ppbar = gp.tupledict()
+        self.c_link_spin: dict = {}
+        self.c_link_ppbar: dict = {}
 
     def add_variables(self, step_k: int) -> None:
         """
@@ -128,17 +127,17 @@ class ThermalUnitBuilder(ComponentBuilder):
             setattr(
                 self,
                 varname,
-                self.model.addVars(
+                self.model.add_vars(
                     self.thermal_units,
                     self.timesteps,
-                    vtype=gp.GRB.BINARY,
+                    vtype=VarType.BINARY,
                     name=varname,
                 ),
             )
 
         # Spinning reserve variable
         if self.inputs.use_spin_var:
-            self.spin = self.model.addVars(
+            self.spin = self.model.add_vars(
                 self.thermal_units,
                 self.timesteps,
                 name="spin",
@@ -167,8 +166,8 @@ class ThermalUnitBuilder(ComponentBuilder):
             thermal_startup_cost=self.inputs.thermal_startup_cost,
             thermal_rated_capacity=self.thermal_rated_capacity,
         )
-        set_var_obj_coeffs(self.status, thermal_fixed_coeffs)
-        set_var_obj_coeffs(self.startup, thermal_startup_coeffs)
+        set_var_obj_coeffs(self.status, thermal_fixed_coeffs, model=self.model)
+        set_var_obj_coeffs(self.startup, thermal_startup_coeffs, model=self.model)
 
     def update_variable_objective_coeffs(self, step_k: int) -> None:
         """Update time-dependent OPEX objective coefficients for thermal units."""
@@ -182,7 +181,7 @@ class ThermalUnitBuilder(ComponentBuilder):
             thermal_heat_rate=self.inputs.thermal_heat_rate,
             hours_per_step=self.hours_per_step,
         )
-        set_var_obj_coeffs(self.pthermal, thermal_opex_coeffs)
+        set_var_obj_coeffs(self.pthermal, thermal_opex_coeffs, model=self.model)
 
     def add_constraints(self, step_k: int, init_conds: dict) -> None:
         """Add constraints to the model.
@@ -393,6 +392,7 @@ class ThermalUnitBuilder(ComponentBuilder):
                 step_k,
                 self.thermal_derated_capacity,
                 hours_per_step=self.hours_per_step,
+                model=self.model,
             )
 
     def update_constraints(self, step_k: int, init_conds: dict) -> None:
@@ -416,6 +416,7 @@ class ThermalUnitBuilder(ComponentBuilder):
             constrs=self.c_link_uvw_init,
             thermal_units=self.thermal_units,
             initial_u=init_conds["initial_u"],
+            model=self.model,
         )
         thermal_unit_constr.update_c_ramp_down_init(
             constrs=self.c_ramp_down_init,
@@ -423,15 +424,17 @@ class ThermalUnitBuilder(ComponentBuilder):
             initial_p=init_conds["initial_p"],
             initial_u=init_conds["initial_u"],
             RD=self.inputs.RD,
+            model=self.model,
         )
         thermal_unit_constr.update_c_ramp_up_init(
             constrs=self.c_ramp_up_init,
             thermal_units=self.thermal_units,
             initial_p=init_conds["initial_p"],
+            model=self.model,
         )
 
         # Structurally changing constraints (varying coefficients or active horizon): remove and re-add
-        self.model.remove(self.c_link_pu_upper)
+        self.model.remove_constrs(self.c_link_pu_upper)
         self.c_link_pu_upper = thermal_unit_constr.add_c_link_pu_upper(
             model=self.model,
             pbar=self.vpowerbar,
@@ -444,7 +447,7 @@ class ThermalUnitBuilder(ComponentBuilder):
             hours_per_step=self.hours_per_step,
         )
 
-        self.model.remove(self.c_min_down_init)
+        self.model.remove_constrs(self.c_min_down_init)
         self.c_min_down_init = thermal_unit_constr.add_c_min_down_init(
             model=self.model,
             u=self.status,
@@ -453,7 +456,7 @@ class ThermalUnitBuilder(ComponentBuilder):
             initial_min_off=init_conds["initial_min_off"],
         )
 
-        self.model.remove(self.c_min_up_init)
+        self.model.remove_constrs(self.c_min_up_init)
         self.c_min_up_init = thermal_unit_constr.add_c_min_up_init(
             model=self.model,
             u=self.status,
@@ -462,7 +465,7 @@ class ThermalUnitBuilder(ComponentBuilder):
             initial_min_on=init_conds["initial_min_on"],
         )
 
-    def get_variables(self) -> dict[str, gp.tupledict]:
+    def get_variables(self) -> dict[str, dict]:
         """Get the variables of the thermal unit.
 
         Returns:

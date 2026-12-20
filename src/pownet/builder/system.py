@@ -2,11 +2,10 @@
 
 import math
 
-import gurobipy as gp
-
 from .basebuilder import ComponentBuilder
 from .registry import VariableRegistry
 from ..input import SystemInput
+from ..optim_model.backend import SolverBackend, VarType
 from ..optim_model import (
     get_thermal_opex_coeff,
     update_flow_vars,
@@ -62,52 +61,52 @@ class SystemBuilder(ComponentBuilder):
 
     def __init__(
         self,
-        model: gp.Model,
+        model: SolverBackend,
         inputs: SystemInput,
         registry: VariableRegistry | None = None,
     ):
         super().__init__(model, inputs, registry)
 
         # --- Variables ---
-        self.pos_pmismatch = gp.tupledict()
-        self.neg_pmismatch = gp.tupledict()
+        self.pos_pmismatch: dict = {}
+        self.neg_pmismatch: dict = {}
 
-        self.spin_shortfall = gp.tupledict()
+        self.spin_shortfall: dict = {}
 
-        self.flow_fwd = gp.tupledict()
-        self.flow_bwd = gp.tupledict()
-        self.theta = gp.tupledict()
+        self.flow_fwd: dict = {}
+        self.flow_bwd: dict = {}
+        self.theta: dict = {}
 
         # Curtailment variables
-        self.pthermal_curtail = gp.tupledict()
-        self.phydro_curtail = gp.tupledict()
-        self.psolar_curtail = gp.tupledict()
-        self.pwind_curtail = gp.tupledict()
-        self.pimp_curtail = gp.tupledict()
+        self.pthermal_curtail: dict = {}
+        self.phydro_curtail: dict = {}
+        self.psolar_curtail: dict = {}
+        self.pwind_curtail: dict = {}
+        self.pimp_curtail: dict = {}
 
         # --- Constraints ---
         # Spinning reserve constraints
-        self.c_link_spin = gp.tupledict()
-        self.c_link_ppbar = gp.tupledict()
-        self.c_reserve_req = gp.tupledict()
+        self.c_link_spin: dict = {}
+        self.c_link_ppbar: dict = {}
+        self.c_reserve_req: dict = {}
 
         # Power flow constraints
-        self.c_flow_balance = gp.tupledict()
+        self.c_flow_balance: dict = {}
 
         # DC-OPF constraints
-        self.c_ref_node = gp.tupledict()
-        self.c_angle_diff = gp.tupledict()
-        self.c_kirchhoff = gp.tupledict()
+        self.c_ref_node: dict = {}
+        self.c_angle_diff: dict = {}
+        self.c_kirchhoff: dict = {}
 
         # Curtailment constraints
-        self.c_thermal_curtail = gp.tupledict()
-        self.c_hydro_curtail_ess = gp.tupledict()
-        self.c_solar_curtail_ess = gp.tupledict()
-        self.c_wind_curtail_ess = gp.tupledict()
-        self.c_import_curtail_ess = gp.tupledict()
+        self.c_thermal_curtail: dict = {}
+        self.c_hydro_curtail_ess: dict = {}
+        self.c_solar_curtail_ess: dict = {}
+        self.c_wind_curtail_ess: dict = {}
+        self.c_import_curtail_ess: dict = {}
 
-        self.c_daily_hydro_curtail_ess = gp.tupledict()
-        self.c_weekly_hydro_curtail_ess = gp.tupledict()
+        self.c_daily_hydro_curtail_ess: dict = {}
+        self.c_weekly_hydro_curtail_ess: dict = {}
 
     def add_variables(self, step_k: int) -> None:
 
@@ -116,24 +115,24 @@ class SystemBuilder(ComponentBuilder):
         ##############################################
 
         # --- Power Mismatch (pmismatch) ---
-        self.pos_pmismatch = self.model.addVars(
+        self.pos_pmismatch = self.model.add_vars(
             self.inputs.nodes,
             self.timesteps,
             lb=0,
-            vtype=gp.GRB.CONTINUOUS,
+            vtype=VarType.CONTINUOUS,
             name="pos_pmismatch",
         )
 
-        self.neg_pmismatch = self.model.addVars(
+        self.neg_pmismatch = self.model.add_vars(
             self.inputs.nodes,
             self.timesteps,
             lb=0,
-            vtype=gp.GRB.CONTINUOUS,
+            vtype=VarType.CONTINUOUS,
             name="neg_pmismatch",
         )
 
         # --- System-wide spinning reserve shortfall
-        self.spin_shortfall = self.model.addVars(
+        self.spin_shortfall = self.model.add_vars(
             self.timesteps,
             name="spin_shortfall",
         )
@@ -166,12 +165,12 @@ class SystemBuilder(ComponentBuilder):
             setattr(
                 self,
                 varname,
-                self.model.addVars(
+                self.model.add_vars(
                     unit_type,
                     self.timesteps,
                     lb=0,
                     ub=ub,
-                    vtype=gp.GRB.CONTINUOUS,
+                    vtype=VarType.CONTINUOUS,
                     name=varname,
                 ),
             )
@@ -191,12 +190,12 @@ class SystemBuilder(ComponentBuilder):
 
         # Implement only when the voltage angle formulation is chosen.
         if self.inputs.dc_opf == "voltage_angle":
-            self.theta = self.model.addVars(
+            self.theta = self.model.add_vars(
                 self.inputs.nodes,
                 self.timesteps,
                 lb=-math.pi,
                 ub=math.pi,
-                vtype=gp.GRB.CONTINUOUS,
+                vtype=VarType.CONTINUOUS,
                 name="theta",
             )
 
@@ -209,7 +208,7 @@ class SystemBuilder(ComponentBuilder):
         # The bounds are determined by the line's thermal capacity, potentially adjusted by a capacity factor.
 
         hours_per_step = self.hours_per_step
-        self.flow_fwd = self.model.addVars(
+        self.flow_fwd = self.model.add_vars(
             self.inputs.edges,
             self.timesteps,
             lb=0,
@@ -221,13 +220,13 @@ class SystemBuilder(ComponentBuilder):
                 for t in self.timesteps
                 for source, sink in self.inputs.edges
             },
-            vtype=gp.GRB.CONTINUOUS,
+            vtype=VarType.CONTINUOUS,
             name="flow_fwd",
         )
 
         # The backward flow shares the same indexing, so
         # be careful when formulating the power flow balance constraints.
-        self.flow_bwd = self.model.addVars(
+        self.flow_bwd = self.model.add_vars(
             self.inputs.edges,
             self.timesteps,
             lb=0,
@@ -239,7 +238,7 @@ class SystemBuilder(ComponentBuilder):
                 for t in self.timesteps
                 for source, sink in self.inputs.edges
             },
-            vtype=gp.GRB.CONTINUOUS,
+            vtype=VarType.CONTINUOUS,
             name="flow_bwd",
         )
 
@@ -269,13 +268,19 @@ class SystemBuilder(ComponentBuilder):
     def set_fixed_objective_coeffs(self) -> None:
         """Set fixed penalty coefficients for load shortfall, load curtailment, and spinning shortfall."""
         set_uniform_obj_coeff(
-            self.pos_pmismatch, self.inputs.load_shortfall_penalty_factor
+            self.pos_pmismatch,
+            self.inputs.load_shortfall_penalty_factor,
+            model=self.model,
         )
         set_uniform_obj_coeff(
-            self.neg_pmismatch, self.inputs.load_curtail_penalty_factor
+            self.neg_pmismatch,
+            self.inputs.load_curtail_penalty_factor,
+            model=self.model,
         )
         set_uniform_obj_coeff(
-            self.spin_shortfall, self.inputs.spin_shortfall_penalty_factor
+            self.spin_shortfall,
+            self.inputs.spin_shortfall_penalty_factor,
+            model=self.model,
         )
 
     def update_variable_objective_coeffs(
@@ -294,7 +299,10 @@ class SystemBuilder(ComponentBuilder):
             hours_per_step=self.hours_per_step,
         )
         set_var_obj_coeffs(
-            self.pthermal_curtail, thermal_coeffs, scale=curtail_cost_factor
+            self.pthermal_curtail,
+            thermal_coeffs,
+            scale=curtail_cost_factor,
+            model=self.model,
         )
 
         # Hourly, daily, and weekly hydro curtailment penalties all live on self.phydro_curtail
@@ -313,7 +321,10 @@ class SystemBuilder(ComponentBuilder):
                 hours_per_step=self.hours_per_step,
             )
             set_var_obj_coeffs(
-                self.phydro_curtail, hydro_coeffs, scale=curtail_cost_factor
+                self.phydro_curtail,
+                hydro_coeffs,
+                scale=curtail_cost_factor,
+                model=self.model,
             )
 
         # Solar, wind, and import curtailment penalties
@@ -344,16 +355,19 @@ class SystemBuilder(ComponentBuilder):
                 hours_per_step=self.hours_per_step,
             )
             set_var_obj_coeffs(
-                var_dict, nondispatch_penalty_cost_coeffs, scale=curtail_cost_factor
+                var_dict,
+                nondispatch_penalty_cost_coeffs,
+                scale=curtail_cost_factor,
+                model=self.model,
             )
 
     def _add_nondispatchable_unit_curtailment(
         self,
-        phydro: gp.tupledict,
-        psolar: gp.tupledict,
-        pwind: gp.tupledict,
-        pimp: gp.tupledict,
-        pcharge: gp.tupledict,
+        phydro: dict,
+        psolar: dict,
+        pwind: dict,
+        pimp: dict,
+        pcharge: dict,
         step_k: int,
     ) -> None:
         """Set curtailment constraints for non-dispatchable units (solar, wind, import) with ESS.
@@ -592,6 +606,7 @@ class SystemBuilder(ComponentBuilder):
             capacity_df=self.inputs.line_capacity,
             line_capacity_factor=self.inputs.line_capacity_factor,
             hours_per_step=self.hours_per_step,
+            model=self.model,
         )
         update_flow_vars(
             flow_variables=self.flow_bwd,
@@ -599,6 +614,7 @@ class SystemBuilder(ComponentBuilder):
             capacity_df=self.inputs.line_capacity,
             line_capacity_factor=self.inputs.line_capacity_factor,
             hours_per_step=self.hours_per_step,
+            model=self.model,
         )
 
         thermal_unit_vars = [
@@ -610,6 +626,7 @@ class SystemBuilder(ComponentBuilder):
                 step_k,
                 self.inputs.thermal_derated_capacity,
                 hours_per_step=self.hours_per_step,
+                model=self.model,
             )
 
     def update_constraints(self, step_k: int, init_conds: dict) -> None:
@@ -624,6 +641,7 @@ class SystemBuilder(ComponentBuilder):
                 step_k=step_k,
                 spin_requirement=self.inputs.spin_requirement,
                 hours_per_step=self.hours_per_step,
+                model=self.model,
             )
         else:
             system_constr.update_c_reserve_req_2(
@@ -633,6 +651,7 @@ class SystemBuilder(ComponentBuilder):
                 total_demand=self.inputs.total_demand,
                 spin_requirement=self.inputs.spin_requirement,
                 hours_per_step=self.hours_per_step,
+                model=self.model,
             )
 
         # --- Power flow balance constraints (in-place RHS update) ---
@@ -643,11 +662,12 @@ class SystemBuilder(ComponentBuilder):
             demand_nodes=self.inputs.demand_nodes,
             demand=self.inputs.demand,
             hours_per_step=self.hours_per_step,
+            model=self.model,
         )
 
         # --- DC-OPF constraints (coefficients vary with susceptance: remove and re-add) ---
         if self.inputs.dc_opf == "voltage_angle":
-            self.model.remove(self.c_angle_diff)
+            self.model.remove_constrs(self.c_angle_diff)
             self.c_angle_diff = system_constr.add_c_angle_diff(
                 model=self.model,
                 flow_fwd=self.flow_fwd,
@@ -663,7 +683,7 @@ class SystemBuilder(ComponentBuilder):
         elif self.inputs.dc_opf == "kirchhoff":
             # A simple network might not have any cycles
             if self.c_kirchhoff:
-                self.model.remove(self.c_kirchhoff)
+                self.model.remove_constrs(self.c_kirchhoff)
                 self.c_kirchhoff = system_constr.add_c_kirchhoff(
                     model=self.model,
                     flow_fwd=self.flow_fwd,
@@ -684,6 +704,7 @@ class SystemBuilder(ComponentBuilder):
             thermal_must_take_units=self.inputs.thermal_must_take_units,
             thermal_derated_capacity=self.inputs.thermal_derated_capacity,
             hours_per_step=self.hours_per_step,
+            model=self.model,
         )
 
         nondispatch_curtail_updates = (
@@ -721,10 +742,11 @@ class SystemBuilder(ComponentBuilder):
                 units=units,
                 capacity_df=capacity_df,
                 hours_per_step=self.hours_per_step,
+                model=self.model,
             )
 
         # Daily hydropower curtailment constraints (constraint names include global day)
-        self.model.remove(self.c_daily_hydro_curtail_ess)
+        self.model.remove_constrs(self.c_daily_hydro_curtail_ess)
         self.c_daily_hydro_curtail_ess = system_constr.add_c_unit_curtail_ess_daily(
             model=self.model,
             pdispatch=phydro,
@@ -739,7 +761,7 @@ class SystemBuilder(ComponentBuilder):
             hours_per_step=self.hours_per_step,
         )
 
-    def get_variables(self) -> dict[str, gp.tupledict]:
+    def get_variables(self) -> dict[str, dict]:
         """Get the variables of the system builder.
 
         Returns:

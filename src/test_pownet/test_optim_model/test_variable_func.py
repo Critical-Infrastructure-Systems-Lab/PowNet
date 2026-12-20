@@ -8,6 +8,7 @@ import pandas as pd
 # Adjust the import path if your directory structure is different.
 # For example, if pownet is in your PYTHONPATH:
 from pownet.optim_model import variable_func
+from pownet.optim_model.backend import SolverBackend, VarType
 
 # If variable_func.py is in the same directory as the test for local testing,
 # you might use:
@@ -27,11 +28,10 @@ class TestVariableFunctions(unittest.TestCase):
         self.edges = [("node1", "node2"), ("node2", "node3")]
         self.step_k = 1  # Default step_k, can be overridden
 
-        # Mock Gurobi model
-        self.mock_model = MagicMock()
-        # This mock will be returned by model.addVars
+        # Mock SolverBackend
+        self.mock_model = MagicMock(spec=SolverBackend)
         self.mock_vars_tupledict = MagicMock()
-        self.mock_model.addVars.return_value = self.mock_vars_tupledict
+        self.mock_model.add_vars.return_value = self.mock_vars_tupledict
 
         # Dummy capacity DataFrame for functions where its internal structure
         # isn't directly tested by the function itself but passed to a mocked helper.
@@ -45,15 +45,11 @@ class TestVariableFunctions(unittest.TestCase):
         }
         self.flow_capacity_df = pd.DataFrame(data_for_flow_df, index=idx)
 
-    @patch("pownet.optim_model.variable_func.GRB")
     @patch("pownet.optim_model.variable_func.get_capacity_value")
-    def test_add_var_with_variable_ub(self, mock_get_capacity_value, mock_grb_module):
+    def test_add_var_with_variable_ub(self, mock_get_capacity_value):
         """Test the add_var_with_variable_ub function."""
         var_name = "test_var"
         step_k_test = 2
-
-        # Mock the GRB constant
-        mock_grb_module.CONTINUOUS = "MOCK_GRB_CONTINUOUS_TYPE"
 
         # Define a side effect for mock_get_capacity_value
         def capacity_side_effect(t, unit, sk, df, hours_per_step=24):
@@ -85,13 +81,13 @@ class TestVariableFunctions(unittest.TestCase):
             capacity_df=self.dummy_capacity_df,
         )
 
-        # Assert model.addVars was called correctly
-        self.mock_model.addVars.assert_called_once_with(
+        # Assert backend.add_vars was called correctly
+        self.mock_model.add_vars.assert_called_once_with(
             self.units,
             self.timesteps,
-            lb=0,
+            lb=0.0,
             ub=expected_ub_dict,
-            vtype="MOCK_GRB_CONTINUOUS_TYPE",
+            vtype=VarType.CONTINUOUS,
             name=var_name,
         )
 

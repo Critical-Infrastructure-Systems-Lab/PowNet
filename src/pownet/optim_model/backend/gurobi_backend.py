@@ -88,11 +88,11 @@ class GurobiBackend(SolverBackend):
         default_ub = self._grb.INFINITY if ub_is_dict else self._map_bound(ub)
         default_obj = 0.0 if obj_is_dict else obj
 
-        variables: dict[Any, Any] = {}
+        variables = self._gp.tupledict()
         for key in keys:
-            v_lb = self._map_bound(lb[key]) if lb_is_dict else default_lb
-            v_ub = self._map_bound(ub[key]) if ub_is_dict else default_ub
-            v_obj = obj[key] if obj_is_dict else default_obj
+            v_lb = self._map_bound(lb.get(key, 0.0)) if lb_is_dict else default_lb
+            v_ub = self._map_bound(ub.get(key, INF)) if ub_is_dict else default_ub
+            v_obj = obj.get(key, 0.0) if obj_is_dict else default_obj
             variables[key] = self._model.addVar(
                 lb=v_lb,
                 ub=v_ub,
@@ -143,7 +143,7 @@ class GurobiBackend(SolverBackend):
         constrs: dict[Any, Any],
         name: str = "",
     ) -> dict[Any, Any]:
-        added: dict[Any, Any] = {}
+        added = self._gp.tupledict()
         for key, expr in constrs.items():
             cname = format_indexed_name(name, key) if name else ""
             added[key] = self._model.addConstr(expr, name=cname)
@@ -165,6 +165,9 @@ class GurobiBackend(SolverBackend):
 
     def get_constr_names(self) -> list[str]:
         return [c.ConstrName for c in self._model.getConstrs()]
+
+    def get_constrs(self) -> dict[str, Any]:
+        return {c.ConstrName: c for c in self._model.getConstrs()}
 
     # --- Lifecycle, Solving & Results ---
     def update(self) -> None:
@@ -242,6 +245,9 @@ class GurobiBackend(SolverBackend):
         ilp_file = os.path.join(output_folder, f"infeasible_{instance_name}.ilp")
         self._model.write(ilp_file)
         self._model.write(ilp_file.replace(".ilp", ".mps"))
+
+    def new_dict(self) -> dict[Any, Any]:
+        return self._gp.tupledict()
 
     def dispose(self) -> None:
         self._model.dispose()

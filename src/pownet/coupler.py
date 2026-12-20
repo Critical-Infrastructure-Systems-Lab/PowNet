@@ -82,11 +82,14 @@ class PowerWaterCoupler:
                 for unit in self.reservoir_manager.simulation_order
                 for day in days_in_step
             }
+            backend = getattr(self.model_builder, "model", None)
+            use_backend = hasattr(backend, "get_var_value")
             for varname, var in self.model_builder.get_phydro().items():
                 unit = varname[0]
                 current_day = (varname[1] - 1) // 24 + start_day
 
-                hydropower_dispatch[unit, current_day] += var.X
+                val = backend.get_var_value(var) if use_backend else var.X
+                hydropower_dispatch[unit, current_day] += val
 
             # --- Reoperate the reservoirs
             proposed_capacity = self.reservoir_manager.reoperate(

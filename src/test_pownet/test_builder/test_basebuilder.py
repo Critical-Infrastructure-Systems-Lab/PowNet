@@ -84,21 +84,16 @@ class IncompleteBuilder(ComponentBuilder):
 
 
 @patch(f"{PATCH_BASE}.SystemInput", autospec=True)
-@patch(f"{PATCH_BASE}.gp")  # Patch the 'gp' alias used in basebuilder.py
 class TestComponentBuilder(unittest.TestCase):
 
-    def _configure_mock_gp_alias(self, mock_gp_alias):
-        """Helper to configure the mocked 'gp' alias and its attributes."""
-        mock_gp_alias.Model = MagicMock(name="MockGPModelClass")
-        mock_gp_alias.LinExpr = MagicMock(name="MockGPLinExprClass")
-        mock_gp_alias.tupledict = MagicMock(name="MockGPTupleDictClass")
-        return mock_gp_alias.Model.return_value  # Return a mock model instance
+    def _make_mock_model(self):
+        return MagicMock(name="MockSolverBackend")
 
     def test_component_builder_is_abc_and_cannot_be_instantiated(
-        self, mock_gp_alias: MagicMock, mock_system_input_class: MagicMock
+        self, mock_system_input_class: MagicMock
     ):
         """Test that ComponentBuilder cannot be instantiated directly."""
-        mock_model_instance = self._configure_mock_gp_alias(mock_gp_alias)
+        mock_model_instance = self._make_mock_model()
         # Ensure all required arguments for SystemInput are provided
         mock_inputs_instance = mock_system_input_class(
             input_folder="dummy",
@@ -117,10 +112,10 @@ class TestComponentBuilder(unittest.TestCase):
             ComponentBuilder(mock_model_instance, mock_inputs_instance)
 
     def test_concrete_subclass_instantiation_and_init_attributes(
-        self, mock_gp_alias: MagicMock, mock_system_input_class: MagicMock
+        self, mock_system_input_class: MagicMock
     ):
         """Test instantiation of a concrete subclass and __init__ attributes."""
-        mock_model_instance = self._configure_mock_gp_alias(mock_gp_alias)
+        mock_model_instance = self._make_mock_model()
 
         mock_inputs_instance = mock_system_input_class(
             input_folder="dummy_concrete_path",
@@ -155,10 +150,10 @@ class TestComponentBuilder(unittest.TestCase):
         self.assertIs(builder_with_reg.registry, shared_registry)
 
     def test_incomplete_subclass_cannot_be_instantiated(
-        self, mock_gp_alias: MagicMock, mock_system_input_class: MagicMock
+        self, mock_system_input_class: MagicMock
     ):
         """Test that a subclass missing abstract methods cannot be instantiated."""
-        mock_model_instance = self._configure_mock_gp_alias(mock_gp_alias)
+        mock_model_instance = self._make_mock_model()
         mock_inputs_instance = mock_system_input_class(
             input_folder="dummy_incomplete_path",
             model_name="test_model_incomplete",
@@ -175,7 +170,7 @@ class TestComponentBuilder(unittest.TestCase):
             IncompleteBuilder(mock_model_instance, mock_inputs_instance)
 
     def test_abstract_methods_exist(
-        self, mock_gp_alias: MagicMock, mock_system_input_class: MagicMock
+        self, mock_system_input_class: MagicMock
     ):
         """Check that all declared abstract methods are indeed marked as abstract."""
         expected_abstract_methods = frozenset(

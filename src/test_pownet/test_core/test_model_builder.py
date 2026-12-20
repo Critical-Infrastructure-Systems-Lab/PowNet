@@ -3,8 +3,6 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from gurobipy import GRB
-
 from pownet import ModelBuilder
 
 PATCH_BASE = "pownet.core.model_builder"
@@ -16,14 +14,14 @@ PATCH_BASE = "pownet.core.model_builder"
 @patch(f"{PATCH_BASE}.HydroUnitBuilder", autospec=True)
 @patch(f"{PATCH_BASE}.ThermalUnitBuilder", autospec=True)
 @patch(f"{PATCH_BASE}.PowerSystemModel", autospec=True)
-@patch(f"{PATCH_BASE}.gp.Model", autospec=True)
+@patch(f"{PATCH_BASE}.create_backend", autospec=True)
 @patch(f"{PATCH_BASE}.SystemInput", autospec=True)
 class TestModelBuilder(unittest.TestCase):
 
     def test_initialization(
         self,
         MockSystemInput,
-        MockGPModel,
+        MockCreateBackend,
         MockPowerSystemModel,
         MockThermalBuilder,
         MockHydroBuilder,
@@ -41,9 +39,11 @@ class TestModelBuilder(unittest.TestCase):
 
         model_builder = ModelBuilder(inputs=mock_inputs)
 
-        MockGPModel.assert_called_once_with("test_model_123")
-        self.assertEqual(model_builder.model, MockGPModel.return_value)
-        self.assertEqual(model_builder.model.ModelSense, GRB.MINIMIZE)
+        MockCreateBackend.assert_called_once_with(
+            solver="gurobi", name="test_model_123"
+        )
+        self.assertEqual(model_builder.model, MockCreateBackend.return_value)
+        model_builder.model.set_minimize.assert_called_once_with()
 
         registry = model_builder.registry
         MockThermalBuilder.assert_called_once_with(
@@ -76,7 +76,7 @@ class TestModelBuilder(unittest.TestCase):
     def test_build_model(
         self,
         MockSystemInput,
-        MockGPModel,
+        MockCreateBackend,
         MockPowerSystemModel,
         MockThermalBuilder,
         MockHydroBuilder,
@@ -93,7 +93,7 @@ class TestModelBuilder(unittest.TestCase):
         mock_inputs.model_id = "build_test"
 
         model_builder = ModelBuilder(inputs=mock_inputs)
-        mock_gurobi_model = MockGPModel.return_value
+        mock_backend = MockCreateBackend.return_value
 
         step_k = 1
         init_conds = {"some_unit": {"status": 1}}
@@ -109,14 +109,14 @@ class TestModelBuilder(unittest.TestCase):
                 step_k=step_k, init_conds=init_conds
             )
 
-        mock_gurobi_model.update.assert_called_once_with()
-        MockPowerSystemModel.assert_called_once_with(mock_gurobi_model)
+        mock_backend.update.assert_called_once_with()
+        MockPowerSystemModel.assert_called_once_with(mock_backend)
         self.assertEqual(returned_model, MockPowerSystemModel.return_value)
 
     def test_update_model(
         self,
         MockSystemInput,
-        MockGPModel,
+        MockCreateBackend,
         MockPowerSystemModel,
         MockThermalBuilder,
         MockHydroBuilder,
@@ -133,7 +133,7 @@ class TestModelBuilder(unittest.TestCase):
         mock_inputs.model_id = "update_test"
 
         model_builder = ModelBuilder(inputs=mock_inputs)
-        mock_gurobi_model = MockGPModel.return_value
+        mock_backend = MockCreateBackend.return_value
 
         step_k_update = 2
         init_conds_update = {"some_unit": {"status": 0}}
@@ -149,14 +149,14 @@ class TestModelBuilder(unittest.TestCase):
             )
             builder.set_fixed_objective_coeffs.assert_not_called()
 
-        mock_gurobi_model.update.assert_called_once_with()
-        MockPowerSystemModel.assert_called_with(mock_gurobi_model)
+        mock_backend.update.assert_called_once_with()
+        MockPowerSystemModel.assert_called_once_with(mock_backend)
         self.assertEqual(returned_model, MockPowerSystemModel.return_value)
 
     def test_get_phydro(
         self,
         MockSystemInput,
-        MockGPModel,
+        MockCreateBackend,
         MockPowerSystemModel,
         MockThermalBuilder,
         MockHydroBuilder,
@@ -181,7 +181,7 @@ class TestModelBuilder(unittest.TestCase):
     def test_update_daily_hydropower_capacity(
         self,
         MockSystemInput,
-        MockGPModel,
+        MockCreateBackend,
         MockPowerSystemModel,
         MockThermalBuilder,
         MockHydroBuilder,
@@ -198,7 +198,7 @@ class TestModelBuilder(unittest.TestCase):
         mock_inputs.model_id = "update_hydro_cap_model"
 
         model_builder = ModelBuilder(inputs=mock_inputs)
-        mock_gurobi_model = MockGPModel.return_value
+        mock_backend = MockCreateBackend.return_value
         mock_hydro_inst = MockHydroBuilder.return_value
 
         step_k = 5
@@ -210,8 +210,8 @@ class TestModelBuilder(unittest.TestCase):
         mock_hydro_inst.update_daily_hydropower_capacity.assert_called_once_with(
             step_k, new_capacity
         )
-        mock_gurobi_model.update.assert_called_once_with()
-        MockPowerSystemModel.assert_called_once_with(mock_gurobi_model)
+        mock_backend.update.assert_called_once_with()
+        MockPowerSystemModel.assert_called_once_with(mock_backend)
         self.assertEqual(returned_model, MockPowerSystemModel.return_value)
 
 

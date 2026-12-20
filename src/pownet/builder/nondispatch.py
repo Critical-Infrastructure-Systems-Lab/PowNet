@@ -3,9 +3,8 @@
 from .basebuilder import ComponentBuilder
 from .registry import VariableRegistry
 
-import gurobipy as gp
-
 from ..input import SystemInput
+from ..optim_model.backend import SolverBackend, VarType
 from ..optim_model.variable_func import (
     add_var_with_variable_ub,
     update_var_with_variable_ub,
@@ -50,30 +49,30 @@ class NonDispatchUnitBuilder(ComponentBuilder):
 
     def __init__(
         self,
-        model: gp.Model,
+        model: SolverBackend,
         inputs: SystemInput,
         registry: VariableRegistry | None = None,
     ):
         super().__init__(model, inputs, registry)
 
         # Variables
-        self.psolar = gp.tupledict()
-        self.usolar = gp.tupledict()
+        self.psolar: dict = {}
+        self.usolar: dict = {}
 
-        self.pwind = gp.tupledict()
-        self.uwind = gp.tupledict()
+        self.pwind: dict = {}
+        self.uwind: dict = {}
 
-        self.pimp = gp.tupledict()  # import
-        self.uimp = gp.tupledict()
+        self.pimp: dict = {}  # import
+        self.uimp: dict = {}
 
         # Constraints
-        self.c_hourly_solar_ub = gp.tupledict()
-        self.c_hourly_wind_ub = gp.tupledict()
-        self.c_hourly_import_ub = gp.tupledict()
+        self.c_hourly_solar_ub: dict = {}
+        self.c_hourly_wind_ub: dict = {}
+        self.c_hourly_import_ub: dict = {}
 
-        self.c_link_solar_pu = gp.tupledict()
-        self.c_link_wind_pu = gp.tupledict()
-        self.c_link_import_pu = gp.tupledict()
+        self.c_link_solar_pu: dict = {}
+        self.c_link_wind_pu: dict = {}
+        self.c_link_import_pu: dict = {}
 
     def add_variables(self, step_k: int) -> None:
         """
@@ -129,10 +128,10 @@ class NonDispatchUnitBuilder(ComponentBuilder):
                 setattr(
                     self,
                     varname,
-                    self.model.addVars(
+                    self.model.add_vars(
                         getattr(self.inputs, unit_type),
                         self.timesteps,
-                        vtype=gp.GRB.BINARY,
+                        vtype=VarType.BINARY,
                         name=varname,
                     ),
                 )
@@ -161,7 +160,7 @@ class NonDispatchUnitBuilder(ComponentBuilder):
                 contract_costs=self.inputs.contract_costs,
                 hours_per_step=self.hours_per_step,
             )
-            set_var_obj_coeffs(var_dict, energy_cost_coeffs)
+            set_var_obj_coeffs(var_dict, energy_cost_coeffs, model=self.model)
 
     def _add_unit_link_pu(self) -> None:
         """Add constraints to link the dispatch variable and the unit status variable.
@@ -273,6 +272,7 @@ class NonDispatchUnitBuilder(ComponentBuilder):
                 step_k=step_k,
                 capacity_df=getattr(self.inputs, f"{unit_type}_capacity"),
                 hours_per_step=self.hours_per_step,
+                model=self.model,
             )
 
     def update_constraints(self, step_k: int, init_conds: dict) -> None:
@@ -289,7 +289,7 @@ class NonDispatchUnitBuilder(ComponentBuilder):
         """
         return
 
-    def get_variables(self) -> dict[str, gp.tupledict]:
+    def get_variables(self) -> dict[str, dict]:
         """Return all variables in the builder.
 
         Returns:

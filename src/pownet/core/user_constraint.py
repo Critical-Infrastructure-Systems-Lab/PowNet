@@ -1,18 +1,19 @@
-from typing import Callable, Any
-import gurobipy as gp
+from typing import Any, Callable
+
+from ..optim_model.backend import SolverBackend, ensure_backend
 
 
 class UserConstraint:
     def __init__(
         self,
-        model: gp.Model,
+        model: SolverBackend,
     ):
-        self.model = model
+        self.model = ensure_backend(model)
 
         # Constraints that do not need to be updated with each iteration
-        self.constraints: dict[tuple] = {}  # list of functions and its arguments
-        self.constrs_with_update: dict[str] = {}
-        self.added_constraints: gp.tupledict = gp.tupledict()
+        self.constraints: dict[str, tuple] = {}  # list of functions and its arguments
+        self.constrs_with_update: dict[str, tuple] = {}
+        self.added_constraints: dict[str, Any] = {}
 
     def register_constraint(
         self,
@@ -46,15 +47,15 @@ class UserConstraint:
 
         self.model.update()
 
-    def remove_constraints(self, constr_names: str):
+    def remove_constraints(self, constr_names: list[str]):
         for constr_name in constr_names:
-            self.model.remove(self.added_constraints[constr_name])
+            self.model.remove_constrs(self.added_constraints[constr_name])
         self.model.update()
 
     def update_constraints(self, step_k: int):
         # Remove constraints
         for constr_name in self.constrs_with_update.keys():
-            self.model.remove(self.added_constraints[constr_name])
+            self.model.remove_constrs(self.added_constraints[constr_name])
         # Add constraints
         for constr_name, (constraint, kwargs) in self.constrs_with_update.items():
             self.added_constraints[constr_name] = constraint(

@@ -3,7 +3,6 @@
 from dataclasses import dataclass, field
 import os
 
-import gurobipy as gp
 import pandas as pd
 
 
@@ -158,7 +157,7 @@ class NetworkData:
     """Transmission topology, line parameters, and node adjacency maps."""
 
     nodes: set[str] = field(default_factory=lambda: {"b1"})
-    edges: gp.tuplelist = field(default_factory=gp.tuplelist)
+    edges: list[tuple[str, str]] = field(default_factory=list)
     line_capacity: "EdgeTimeSeries | pd.DataFrame" = field(
         default_factory=lambda: EdgeTimeSeries()
     )

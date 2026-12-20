@@ -168,6 +168,11 @@ class SolverBackend(ABC):
     def get_constr_names(self) -> list[str]:
         pass
 
+    @abstractmethod
+    def get_constrs(self) -> dict[str, Any]:
+        """Return a mapping of ``{constraint_name: constraint_handle}``."""
+        pass
+
     # --- Lifecycle, Solving & Results ---
     @abstractmethod
     def update(self) -> None:
@@ -230,6 +235,10 @@ class SolverBackend(ABC):
     @abstractmethod
     def write_iis(self, output_folder: str, instance_name: str) -> None:
         pass
+
+    def new_dict(self) -> dict[Any, Any]:
+        """Create a backend-compatible mapping for storing variable or constraint handles."""
+        return {}
 
     def dispose(self) -> None:
         """Release underlying native solver resources if applicable."""
