@@ -60,6 +60,7 @@ class SystemInput:
         year: int,
         sim_horizon: int,
         num_sim_days: int = 365,
+        hours_per_step: int = 24,
         use_spin_var: bool = True,
         dc_opf: str = "kirchhoff",
         use_nondispatch_status_var: bool = False,
@@ -79,6 +80,7 @@ class SystemInput:
             year=year,
             sim_horizon=sim_horizon,
             num_sim_days=num_sim_days,
+            hours_per_step=hours_per_step,
             use_spin_var=use_spin_var,
             dc_opf=dc_opf,
             use_nondispatch_status_var=use_nondispatch_status_var,
@@ -118,6 +120,7 @@ class SystemInput:
             year=config.year,
             sim_horizon=config.sim_horizon,
             num_sim_days=config.num_sim_days,
+            hours_per_step=config.hours_per_step,
             use_spin_var=config.use_spin_var,
             dc_opf=config.dc_opf,
             use_nondispatch_status_var=config.use_nondispatch_status_var,
@@ -138,6 +141,7 @@ class SystemInput:
     year = _proxy("config", "year")
     sim_horizon = _proxy("config", "sim_horizon")
     num_sim_days = _proxy("config", "num_sim_days")
+    hours_per_step = _proxy("config", "hours_per_step")
     num_sim_hours = _proxy("config", "num_sim_hours", readonly=True)
     use_spin_var = _proxy("config", "use_spin_var")
     use_nondispatch_status_var = _proxy("config", "use_nondispatch_status_var")

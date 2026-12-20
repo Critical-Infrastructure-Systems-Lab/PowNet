@@ -208,6 +208,7 @@ def add_c_link_pu_upper(
     thermal_units: list,
     thermal_min_capacity: dict,
     thermal_derated_capacity: pd.DataFrame,
+    hours_per_step: int = 24,
 ) -> gp.tupledict:
     """Equation 18 of Knueven et al (2019) based on Carrion and Arroyo (2006).
     Set the upper bound of the dispatched power.
@@ -228,7 +229,7 @@ def add_c_link_pu_upper(
     return model.addConstrs(
         (
             pbar[unit, t] + thermal_min_capacity[unit] * u[unit, t]
-            <= thermal_derated_capacity.loc[t + (step_k - 1) * 24, unit] * u[unit, t]
+            <= thermal_derated_capacity.loc[t + (step_k - 1) * hours_per_step, unit] * u[unit, t]
             for unit in thermal_units
             for t in timesteps
         ),

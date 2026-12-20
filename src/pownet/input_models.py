@@ -19,6 +19,7 @@ class SimulationConfig:
     year: int
     sim_horizon: int
     num_sim_days: int = 365
+    hours_per_step: int = 24
     use_spin_var: bool = True
     dc_opf: str = "kirchhoff"
     use_nondispatch_status_var: bool = False
@@ -50,9 +51,19 @@ class SimulationConfig:
                 "PowNet: Line flow must be either 'kirchhoff' or 'voltage_angle'."
             )
 
+        if self.hours_per_step < 24 or self.hours_per_step % 24 != 0:
+            raise ValueError(
+                "PowNet: hours_per_step must be a positive multiple of 24."
+            )
+
         if self.sim_horizon < 24 or self.sim_horizon % 24 != 0:
             raise ValueError(
                 "PowNet: Simulation horizon must be a multiple of 24 and greater than 24."
+            )
+
+        if self.hours_per_step > self.sim_horizon:
+            raise ValueError(
+                "PowNet: hours_per_step cannot exceed sim_horizon."
             )
 
         factor_checks = (

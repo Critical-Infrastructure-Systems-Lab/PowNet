@@ -209,7 +209,7 @@ class SystemBuilder(ComponentBuilder):
         # Unit: MW (Megawatts).
         # The bounds are determined by the line's thermal capacity, potentially adjusted by a capacity factor.
 
-        hours_per_step = 24  # for rolling horizon or len(timesteps) for block horizon
+        hours_per_step = self.hours_per_step
         self.flow_fwd = self.model.addVars(
             self.inputs.edges,
             self.timesteps,
@@ -263,6 +263,7 @@ class SystemBuilder(ComponentBuilder):
                     step_k=step_k,
                     units=unit_type,
                     capacity_df=capacity_df,
+                    hours_per_step=self.hours_per_step,
                 ),
             )
 
@@ -320,6 +321,7 @@ class SystemBuilder(ComponentBuilder):
             fuel_contracts=self.inputs.fuel_contracts,
             contract_costs=self.inputs.contract_costs,
             thermal_heat_rate=self.inputs.thermal_heat_rate,
+            hours_per_step=self.hours_per_step,
         )
         self.must_take_curtail_penalty_expr += (
             curtail_cost_factor * self.pthermal_curtail.prod(thermal_coeffs)
@@ -332,6 +334,7 @@ class SystemBuilder(ComponentBuilder):
             units=self.inputs.hydro_must_take_units,
             nondispatch_contracts=self.inputs.nondispatch_contracts,
             contract_costs=self.inputs.contract_costs,
+            hours_per_step=self.hours_per_step,
         )
         self.must_take_curtail_penalty_expr += (
             curtail_cost_factor * self.phydro_curtail.prod(hourly_hydro_coeffs)
@@ -344,6 +347,7 @@ class SystemBuilder(ComponentBuilder):
             units=self.inputs.daily_hydro_must_take_units,
             nondispatch_contracts=self.inputs.nondispatch_contracts,
             contract_costs=self.inputs.contract_costs,
+            hours_per_step=self.hours_per_step,
         )
         self.must_take_curtail_penalty_expr += (
             curtail_cost_factor
@@ -357,6 +361,7 @@ class SystemBuilder(ComponentBuilder):
             units=self.inputs.weekly_hydro_must_take_units,
             nondispatch_contracts=self.inputs.nondispatch_contracts,
             contract_costs=self.inputs.contract_costs,
+            hours_per_step=self.hours_per_step,
         )
         self.must_take_curtail_penalty_expr += (
             curtail_cost_factor
@@ -388,6 +393,7 @@ class SystemBuilder(ComponentBuilder):
                 units=units,
                 nondispatch_contracts=contracts,
                 contract_costs=self.inputs.contract_costs,
+                hours_per_step=self.hours_per_step,
             )
             self.must_take_curtail_penalty_expr += curtail_cost_factor * var_dict.prod(
                 nondispatch_penalty_cost_coeffs
@@ -467,6 +473,7 @@ class SystemBuilder(ComponentBuilder):
                     units=params["units"],
                     capacity_df=params["capacity_df"],
                     ess_attached=params["ess_attached"],
+                    hours_per_step=self.hours_per_step,
                 ),
             )
 
@@ -500,6 +507,7 @@ class SystemBuilder(ComponentBuilder):
                 thermal_units=self.inputs.thermal_units,
                 storage_units=self.inputs.storage_units,
                 spin_requirement=self.inputs.spin_requirement,
+                hours_per_step=self.hours_per_step,
             )
         else:
             self.c_reserve_req = system_constr.add_c_reserve_req_2(
@@ -515,6 +523,7 @@ class SystemBuilder(ComponentBuilder):
                 storage_units=self.inputs.storage_units,
                 total_demand=self.inputs.total_demand,
                 spin_requirement=self.inputs.spin_requirement,
+                hours_per_step=self.hours_per_step,
             )
 
         # --- Power flow balance constraints ---
@@ -547,6 +556,7 @@ class SystemBuilder(ComponentBuilder):
             demand_nodes=self.inputs.demand_nodes,
             gen_loss_factor=self.inputs.gen_loss_factor,
             line_loss_factor=self.inputs.line_loss_factor,
+            hours_per_step=self.hours_per_step,
         )
 
         # --- DC-OPF constraints ---
@@ -566,6 +576,7 @@ class SystemBuilder(ComponentBuilder):
                 step_k=step_k,
                 edges=self.inputs.edges,
                 susceptance=self.inputs.susceptance,
+                hours_per_step=self.hours_per_step,
             )
 
         elif self.inputs.dc_opf == "kirchhoff":
@@ -578,6 +589,7 @@ class SystemBuilder(ComponentBuilder):
                 edges=self.inputs.edges,
                 cycle_map=self.inputs.cycle_map,
                 susceptance=self.inputs.susceptance,
+                hours_per_step=self.hours_per_step,
             )
         else:
             raise ValueError(f"Invalid DC-OPF parameter: {self.inputs.dc_opf}.")
@@ -593,6 +605,7 @@ class SystemBuilder(ComponentBuilder):
             thermal_derated_capacity=self.inputs.thermal_derated_capacity,
             thermal_must_take_units=self.inputs.thermal_must_take_units,
             ess_attached=self.inputs.ess_thermal_units,
+            hours_per_step=self.hours_per_step,
         )
 
         # Non-dispatchable units (hydro, solar, wind, import)
@@ -617,6 +630,7 @@ class SystemBuilder(ComponentBuilder):
             units=self.inputs.daily_hydro_must_take_units,
             capacity_df=self.inputs.daily_hydro_capacity,
             ess_attached=self.inputs.ess_daily_hydro_units,
+            hours_per_step=self.hours_per_step,
         )
 
     def update_variables(self, step_k: int) -> None:
@@ -633,12 +647,14 @@ class SystemBuilder(ComponentBuilder):
             step_k=step_k,
             capacity_df=self.inputs.line_capacity,
             line_capacity_factor=self.inputs.line_capacity_factor,
+            hours_per_step=self.hours_per_step,
         )
         update_flow_vars(
             flow_variables=self.flow_bwd,
             step_k=step_k,
             capacity_df=self.inputs.line_capacity,
             line_capacity_factor=self.inputs.line_capacity_factor,
+            hours_per_step=self.hours_per_step,
         )
 
         thermal_unit_vars = [
@@ -646,7 +662,10 @@ class SystemBuilder(ComponentBuilder):
         ]
         for var_dict in thermal_unit_vars:
             update_var_with_variable_ub(
-                var_dict, step_k, self.inputs.thermal_derated_capacity
+                var_dict,
+                step_k,
+                self.inputs.thermal_derated_capacity,
+                hours_per_step=self.hours_per_step,
             )
 
     def update_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
@@ -679,6 +698,7 @@ class SystemBuilder(ComponentBuilder):
                 thermal_units=self.inputs.thermal_units,
                 storage_units=self.inputs.storage_units,
                 spin_requirement=self.inputs.spin_requirement,
+                hours_per_step=self.hours_per_step,
             )
         else:
             self.c_reserve_req = system_constr.add_c_reserve_req_2(
@@ -694,6 +714,7 @@ class SystemBuilder(ComponentBuilder):
                 storage_units=self.inputs.storage_units,
                 total_demand=self.inputs.total_demand,
                 spin_requirement=self.inputs.spin_requirement,
+                hours_per_step=self.hours_per_step,
             )
 
         # --- Power flow balance constraints ---
@@ -727,6 +748,7 @@ class SystemBuilder(ComponentBuilder):
             demand_nodes=self.inputs.demand_nodes,
             gen_loss_factor=self.inputs.gen_loss_factor,
             line_loss_factor=self.inputs.line_loss_factor,
+            hours_per_step=self.hours_per_step,
         )
 
         # --- DC-OPF constraints ---
@@ -742,6 +764,7 @@ class SystemBuilder(ComponentBuilder):
                 step_k=step_k,
                 edges=self.inputs.edges,
                 susceptance=self.inputs.susceptance,
+                hours_per_step=self.hours_per_step,
             )
 
         elif self.inputs.dc_opf == "kirchhoff":
@@ -757,6 +780,7 @@ class SystemBuilder(ComponentBuilder):
                     edges=self.inputs.edges,
                     cycle_map=self.inputs.cycle_map,
                     susceptance=self.inputs.susceptance,
+                    hours_per_step=self.hours_per_step,
                 )
 
         # --- Curtailment constraints ---
@@ -773,6 +797,7 @@ class SystemBuilder(ComponentBuilder):
             thermal_derated_capacity=self.inputs.thermal_derated_capacity,
             thermal_must_take_units=self.inputs.thermal_must_take_units,
             ess_attached=self.inputs.ess_thermal_units,
+            hours_per_step=self.hours_per_step,
         )
 
         # Non-dispatchable units
@@ -802,6 +827,7 @@ class SystemBuilder(ComponentBuilder):
             units=self.inputs.daily_hydro_must_take_units,
             capacity_df=self.inputs.daily_hydro_capacity,
             ess_attached=self.inputs.ess_daily_hydro_units,
+            hours_per_step=self.hours_per_step,
         )
 
     def get_variables(self) -> dict[str, gp.tupledict]:

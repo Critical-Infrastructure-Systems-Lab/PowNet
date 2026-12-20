@@ -105,6 +105,7 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
             step_k=step_k,
             units=self.inputs.storage_units,
             capacity_df=self.inputs.ess_derated_capacity,
+            hours_per_step=self.hours_per_step,
         )
 
         # Binary variables
@@ -142,6 +143,7 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
             units=self.inputs.storage_units,
             nondispatch_contracts=self.inputs.ess_contracts,
             contract_costs=self.inputs.contract_costs,
+            hours_per_step=self.hours_per_step,
         )
         self.total_energy_cost_expr.add(self.pdischarge.prod(energy_cost_coeffs))
         return self.total_energy_cost_expr
@@ -221,6 +223,7 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
             variables=self.charge_state,
             step_k=step_k,
             capacity_df=self.inputs.ess_derated_capacity,
+            hours_per_step=self.hours_per_step,
         )
 
     def update_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:

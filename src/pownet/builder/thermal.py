@@ -118,6 +118,7 @@ class ThermalUnitBuilder(ComponentBuilder):
                     step_k=step_k,
                     units=self.thermal_units,
                     capacity_df=self.thermal_derated_capacity,
+                    hours_per_step=self.hours_per_step,
                 ),
             )
 
@@ -192,6 +193,7 @@ class ThermalUnitBuilder(ComponentBuilder):
             fuel_contracts=self.inputs.fuel_contracts,
             contract_costs=self.inputs.contract_costs,
             thermal_heat_rate=self.inputs.thermal_heat_rate,
+            hours_per_step=self.hours_per_step,
         )
         self.thermal_opex_expr = self.pthermal.prod(thermal_opex_coeffs)
         return self.thermal_opex_expr
@@ -250,6 +252,7 @@ class ThermalUnitBuilder(ComponentBuilder):
             thermal_units=self.thermal_units,
             thermal_min_capacity=self.thermal_min_capacity,
             thermal_derated_capacity=self.thermal_derated_capacity,
+            hours_per_step=self.hours_per_step,
         )
         self.c_min_down_init = thermal_unit_constr.add_c_min_down_init(
             model=self.model,
@@ -399,7 +402,12 @@ class ThermalUnitBuilder(ComponentBuilder):
             self.vpowerbar,
         ]
         for var_dict in thermal_unit_vars:
-            update_var_with_variable_ub(var_dict, step_k, self.thermal_derated_capacity)
+            update_var_with_variable_ub(
+                var_dict,
+                step_k,
+                self.thermal_derated_capacity,
+                hours_per_step=self.hours_per_step,
+            )
 
     def update_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
         """Update time-dependent constraints:
@@ -437,6 +445,7 @@ class ThermalUnitBuilder(ComponentBuilder):
             thermal_units=self.thermal_units,
             thermal_min_capacity=self.thermal_min_capacity,
             thermal_derated_capacity=self.thermal_derated_capacity,
+            hours_per_step=self.hours_per_step,
         )
 
         self.model.remove(self.c_min_down_init)

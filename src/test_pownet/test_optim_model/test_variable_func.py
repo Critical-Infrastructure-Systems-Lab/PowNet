@@ -56,8 +56,9 @@ class TestVariableFunctions(unittest.TestCase):
         mock_grb_module.CONTINUOUS = "MOCK_GRB_CONTINUOUS_TYPE"
 
         # Define a side effect for mock_get_capacity_value
-        def capacity_side_effect(t, unit, sk, df):
+        def capacity_side_effect(t, unit, sk, df, hours_per_step=24):
             self.assertIs(df, self.dummy_capacity_df)  # Ensure correct df is passed
+            self.assertEqual(hours_per_step, 24)
             if unit == self.units[0]:
                 return 100 + t + sk
             elif unit == self.units[1]:
@@ -102,7 +103,13 @@ class TestVariableFunctions(unittest.TestCase):
         for t_val in self.timesteps:
             for unit_val in self.units:
                 expected_calls_to_get_capacity.append(
-                    call(t_val, unit_val, step_k_test, self.dummy_capacity_df)
+                    call(
+                        t_val,
+                        unit_val,
+                        step_k_test,
+                        self.dummy_capacity_df,
+                        hours_per_step=24,
+                    )
                 )
         mock_get_capacity_value.assert_has_calls(
             expected_calls_to_get_capacity, any_order=True
@@ -139,9 +146,10 @@ class TestVariableFunctions(unittest.TestCase):
         expected_capacity_gvar2 = 250
         expected_capacity_gvar3 = 175
 
-        def capacity_side_effect(t_arg, unit_arg, sk_arg, df_arg):
+        def capacity_side_effect(t_arg, unit_arg, sk_arg, df_arg, hours_per_step=24):
             self.assertEqual(sk_arg, step_k_test)
             self.assertIs(df_arg, self.dummy_capacity_df)
+            self.assertEqual(hours_per_step, 24)
             if unit_arg == self.units[0] and t_arg == 0:
                 return expected_capacity_gvar1
             elif unit_arg == self.units[1] and t_arg == 1:
@@ -163,9 +171,27 @@ class TestVariableFunctions(unittest.TestCase):
         # Check get_capacity_value calls
         # The calls are made based on the keys of mock_variables_dict
         expected_calls = [
-            call(0, self.units[0], step_k_test, self.dummy_capacity_df),
-            call(1, self.units[1], step_k_test, self.dummy_capacity_df),
-            call(2, self.units[0], step_k_test, self.dummy_capacity_df),
+            call(
+                0,
+                self.units[0],
+                step_k_test,
+                self.dummy_capacity_df,
+                hours_per_step=24,
+            ),
+            call(
+                1,
+                self.units[1],
+                step_k_test,
+                self.dummy_capacity_df,
+                hours_per_step=24,
+            ),
+            call(
+                2,
+                self.units[0],
+                step_k_test,
+                self.dummy_capacity_df,
+                hours_per_step=24,
+            ),
         ]
         mock_get_capacity_value.assert_has_calls(expected_calls, any_order=True)
         self.assertEqual(mock_get_capacity_value.call_count, len(mock_variables_dict))

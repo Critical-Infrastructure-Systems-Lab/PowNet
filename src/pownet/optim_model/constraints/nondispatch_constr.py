@@ -80,6 +80,7 @@ def add_c_hydro_limit_daily(
     sim_horizon: int,
     hydro_units: list,
     hydro_capacity: pd.DataFrame,
+    hours_per_step: int = 24,
 ) -> gp.tupledict:
     """
     Add constraints to limit hydropower by the daily amount. The sum of dispatch variables
@@ -108,9 +109,10 @@ def add_c_hydro_limit_daily(
         )
     constraints = gp.tupledict()
     max_day = sim_horizon // 24
-    for day in range(step_k, step_k + max_day):
+    start_day = 1 + (step_k - 1) * (hours_per_step // 24)
+    for day in range(start_day, start_day + max_day):
         for hydro_unit in hydro_units:
-            current_day = day - step_k + 1
+            current_day = day - start_day + 1
             cname = f"hydro_limit_daily[{hydro_unit},{current_day}]"
             constraints[cname] = model.addConstr(
                 gp.quicksum(
@@ -130,6 +132,7 @@ def add_c_hydro_limit_daily_dict(
     sim_horizon: int,
     hydro_units: list,
     hydro_capacity_dict: dict[tuple[str, int], float],
+    hours_per_step: int = 24,
 ) -> gp.tupledict:
     """
     Add constraints to limit hydropower by the daily amount. The sum of dispatch variables
@@ -161,9 +164,10 @@ def add_c_hydro_limit_daily_dict(
         )
     constraints = gp.tupledict()
     max_day = sim_horizon // 24
-    for day in range(step_k, step_k + max_day):
+    start_day = 1 + (step_k - 1) * (hours_per_step // 24)
+    for day in range(start_day, start_day + max_day):
         for hydro_unit in hydro_units:
-            current_day = day - step_k + 1
+            current_day = day - start_day + 1
             cname = f"hydro_limit_daily[{hydro_unit},{current_day}]"
             constraints[cname] = model.addConstr(
                 gp.quicksum(
@@ -184,6 +188,7 @@ def add_c_hydro_limit_weekly(
     hydro_units: list,
     hydro_capacity: pd.DataFrame,
     hydro_capacity_min: pd.DataFrame,
+    hours_per_step: int = 168,
 ) -> gp.tupledict:
     """
     Defines the weekly limit (lower and upper bounds) of hydro generation.
@@ -213,13 +218,18 @@ def add_c_hydro_limit_weekly(
         raise ValueError(
             "The simulation horizon must be divisible by 168 when using weekly hydropower capacity."
         )
+    if hours_per_step % 168 != 0:
+        raise ValueError(
+            "hours_per_step must be divisible by 168 when using weekly hydropower capacity."
+        )
     constraints = gp.tupledict()
     max_week = sim_horizon // 168
-    for week in range(step_k, step_k + max_week):
+    start_week = 1 + (step_k - 1) * (hours_per_step // 168)
+    for week in range(start_week, start_week + max_week):
         for hydro_unit in hydro_units:
             cname = f"hydro_limit_weekly_ub[{hydro_unit},{week}]"
             cname_min = f"hydro_limit_weekly_lb[{hydro_unit},{week}]"
-            current_week = week - step_k + 1
+            current_week = week - start_week + 1
 
             # Upper bound constraint
             constraints[cname] = model.addConstr(

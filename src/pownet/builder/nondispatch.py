@@ -114,6 +114,7 @@ class NonDispatchUnitBuilder(ComponentBuilder):
                     step_k=step_k,
                     units=units,
                     capacity_df=capacity_df,
+                    hours_per_step=self.hours_per_step,
                 ),
             )
 
@@ -172,6 +173,7 @@ class NonDispatchUnitBuilder(ComponentBuilder):
                 units=units,
                 nondispatch_contracts=self.inputs.nondispatch_contracts,
                 contract_costs=self.inputs.contract_costs,
+                hours_per_step=self.hours_per_step,
             )
             self.total_energy_cost.add(var_dict.prod(energy_cost_coeffs))
 
@@ -286,6 +288,7 @@ class NonDispatchUnitBuilder(ComponentBuilder):
                 variables=var,
                 step_k=step_k,
                 capacity_df=getattr(self.inputs, f"{unit_type}_capacity"),
+                hours_per_step=self.hours_per_step,
             )
 
     def update_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:

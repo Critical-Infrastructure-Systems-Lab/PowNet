@@ -254,7 +254,11 @@ class PowerSystemModel:
         return self.solve_for_lmp_functions[self.solver]()
 
     def solve_for_export_capacity(
-        self, shared_nodes: list, sim_horizon: int, step_k: int
+        self,
+        shared_nodes: list,
+        sim_horizon: int,
+        step_k: int,
+        hours_per_step: int = 24,
     ) -> tuple:
         """Return the export capacity and hourly prices at the shared nodes"""
         # Fix binary variables to simulate fixing unit commitments
@@ -290,17 +294,21 @@ class PowerSystemModel:
         )
 
         # Format the dataframe with additional columns
-        export_capacity = parse_node_variables(export_capacity, sim_horizon, step_k)
+        export_capacity = parse_node_variables(export_capacity, hours_per_step, step_k)
 
         return export_capacity.pivot(index="hour", columns="node", values="value")
 
     def solve_for_export_prices(
-        self, shared_nodes: list, sim_horizon: int, step_k: int
+        self,
+        shared_nodes: list,
+        sim_horizon: int,
+        step_k: int,
+        hours_per_step: int = 24,
     ) -> pd.DataFrame:
         """The export prices are locational marginal prices at the shared nodes."""
         export_prices = parse_lmp(
             lmp=self.solve_for_lmp(),
-            sim_horizon=sim_horizon,
+            hours_per_step=hours_per_step,
             step_k=step_k,
         )
         export_prices = export_prices[export_prices["node"].isin(shared_nodes)]

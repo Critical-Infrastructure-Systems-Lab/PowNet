@@ -41,6 +41,8 @@ class PowerWaterCoupler:
         self.log_to_console = log_to_console
 
         self.num_days_in_step = self.model_builder.inputs.sim_horizon // 24
+        hours_per_step = getattr(self.model_builder.inputs, "hours_per_step", 24)
+        self.days_per_step = hours_per_step // 24 if isinstance(hours_per_step, int) else 1
 
         self.reop_iter = []
         self.reop_opt_time = 0.0
@@ -66,8 +68,9 @@ class PowerWaterCoupler:
             None
         """
 
-        # Assume optimization is rolling horizon of 24 hours
-        days_in_step = range(step_k, step_k + self.num_days_in_step)
+        # Map step_k to the starting global day for this optimization window
+        start_day = 1 + (step_k - 1) * self.days_per_step
+        days_in_step = range(start_day, start_day + self.num_days_in_step)
 
         reop_converge = False
         reop_k = 0
@@ -81,11 +84,7 @@ class PowerWaterCoupler:
             }
             for varname, var in self.model_builder.get_phydro().items():
                 unit = varname[0]
-
-                if varname[1] % 24 == 0:
-                    current_day = varname[1] // 24 + step_k - 1
-                else:
-                    current_day = varname[1] // 24 + step_k
+                current_day = (varname[1] - 1) // 24 + start_day
 
                 hydropower_dispatch[unit, current_day] += var.X
 

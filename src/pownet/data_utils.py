@@ -285,15 +285,16 @@ def calc_remaining_off_duration(
 
 
 def parse_node_variables(
-    solution: pd.DataFrame, sim_horizon: int, step_k: int
+    solution: pd.DataFrame, hours_per_step: int, step_k: int
 ) -> pd.DataFrame:
     """Parse the node variables from the solution DataFrame. Node variables are in the (node, t) format.
     Also, ensure binary values are rounded to 0 or 1.
 
     Args:
         solution: The solution DataFrame.
-        sim_horizon: The length of the simulation horizon.
-        step_k: The current simulation period.
+        hours_per_step: Number of hours advanced per simulation step (e.g., 24 for
+            day-ahead rolling horizon, or sim_horizon for block horizon).
+        step_k: The current simulation period (1-indexed).
 
     Returns:
         pd.DataFrame: The node variables DataFrame"""
@@ -312,7 +313,7 @@ def parse_node_variables(
 
     current_node_vars["timestep"] = current_node_vars["timestep"].astype(int)
 
-    current_node_vars["hour"] = current_node_vars["timestep"] + sim_horizon * (
+    current_node_vars["hour"] = current_node_vars["timestep"] + hours_per_step * (
         step_k - 1
     )
 
@@ -327,7 +328,7 @@ def parse_node_variables(
 
 
 def parse_flow_variables(
-    solution: pd.DataFrame, sim_horizon: int, step_k: int
+    solution: pd.DataFrame, hours_per_step: int, step_k: int
 ) -> pd.DataFrame:
     """
     Parses flow variables from the solution DataFrame.
@@ -336,7 +337,8 @@ def parse_flow_variables(
 
     Args:
         solution: The solution DataFrame with a 'varname' column.
-        sim_horizon: The length of the simulation horizon for a single step_k (e.g., 24 hours).
+        hours_per_step: Number of hours advanced per simulation step (e.g., 24 for
+            day-ahead rolling horizon, or sim_horizon for block horizon).
         step_k: The current simulation period (1-indexed).
 
     Returns:
@@ -366,25 +368,23 @@ def parse_flow_variables(
     # Convert timestep to integer
     cur_flow_vars["timestep"] = cur_flow_vars["timestep"].astype(int)
 
-    # Calculate absolute hour
-    # Assuming sim_horizon is the number of timesteps within one step_k
-    # and step_k is 1-indexed.
-    cur_flow_vars["hour"] = cur_flow_vars["timestep"] + sim_horizon * (step_k - 1)
+    # Calculate absolute hour using the step advance length (step_k is 1-indexed).
+    cur_flow_vars["hour"] = cur_flow_vars["timestep"] + hours_per_step * (step_k - 1)
 
     final_columns = ["node_a", "node_b", "value", "type", "timestep", "hour"]
     return cur_flow_vars[final_columns]
 
 
 def parse_syswide_variables(
-    solution: pd.DataFrame, sim_horizon: int, step_k: int
+    solution: pd.DataFrame, hours_per_step: int, step_k: int
 ) -> pd.DataFrame:
     """
     The system-wide variables are in the (t) format.
 
     Args:
         solution: The solution DataFrame.
-        sim_horizon: The length of the simulation horizon.
-        step_k: The current simulation period.
+        hours_per_step: Number of hours advanced per simulation step.
+        step_k: The current simulation period (1-indexed).
 
     Returns:
         pd.DataFrame: The system-wide variables DataFrame
@@ -398,18 +398,20 @@ def parse_syswide_variables(
         syswide_var_pattern, expand=True
     )[1]
     cur_syswide_vars["timestep"] = cur_syswide_vars["timestep"].astype(int)
-    cur_syswide_vars["hour"] = cur_syswide_vars["timestep"] + sim_horizon * (step_k - 1)
+    cur_syswide_vars["hour"] = cur_syswide_vars["timestep"] + hours_per_step * (
+        step_k - 1
+    )
     cur_syswide_vars = cur_syswide_vars.drop("varname", axis=1)
     return cur_syswide_vars
 
 
-def parse_lmp(lmp: dict[str, float], sim_horizon: int, step_k: int) -> pd.DataFrame:
+def parse_lmp(lmp: dict[str, float], hours_per_step: int, step_k: int) -> pd.DataFrame:
     """Parse the LMP dictionary and return a DataFrame.
 
     Args:
         lmp: The dictionary of LMP values.
-        sim_horizon: The length of the simulation horizon.
-        step_k: The current simulation period.
+        hours_per_step: Number of hours advanced/committed per simulation step.
+        step_k: The current simulation period (1-indexed).
 
     Returns:
         pd.DataFrame: The LMP DataFrame.
@@ -418,9 +420,9 @@ def parse_lmp(lmp: dict[str, float], sim_horizon: int, step_k: int) -> pd.DataFr
     lmp_df = lmp_df.reset_index().rename(columns={"index": "name"})
     lmp_df[["node", "timestep"]] = lmp_df["name"].str.extract(r"flowBal\[(.*),(\d+)\]")
     lmp_df["timestep"] = lmp_df["timestep"].astype(int)
-    lmp_df["hour"] = lmp_df["timestep"] + sim_horizon * (step_k - 1)
-    # Keep only the first 24-hours of the simulation
-    lmp_df = lmp_df[lmp_df["timestep"] <= 24]
+    lmp_df["hour"] = lmp_df["timestep"] + hours_per_step * (step_k - 1)
+    # Keep only the committed hours for this step
+    lmp_df = lmp_df[lmp_df["timestep"] <= hours_per_step]
     lmp_df = lmp_df.drop(["name"], axis=1)
     return lmp_df
 
@@ -482,19 +484,21 @@ def create_geoseries_columns(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def get_capacity_value(t: int, unit: str, step_k: int, capacity_df) -> float:
+def get_capacity_value(
+    t: int, unit: str, step_k: int, capacity_df, hours_per_step: int = 24
+) -> float:
     """Get the capacity value for a given unit and timestep.
     Args:
         t: The timestep.
         unit: The unit name.
         step_k: The current simulation period.
         capacity_df: The dataframe containing the capacity values.
+        hours_per_step: Number of hours advanced per simulation step.
 
     Returns:
         The capacity value for the given unit and timestep.
     """
-    hours_per_timestep = 24  # For rolling horizon
-    value = capacity_df.loc[t + (step_k - 1) * hours_per_timestep, unit]
+    value = capacity_df.loc[t + (step_k - 1) * hours_per_step, unit]
     if isinstance(value, pd.Series):
         return value.iloc[0]
     return value

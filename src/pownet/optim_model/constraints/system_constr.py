@@ -16,6 +16,7 @@ def add_c_reserve_req_1(
     thermal_units: list,
     storage_units: list,
     spin_requirement: pd.Series,
+    hours_per_step: int = 24,
 ) -> gp.tupledict:
     """Equation 68 of Kneuven et al (2019) based on Morales-España et al. (2013).
     System-wide spinning reserve requirement. The spinning reserve is the sum of
@@ -38,7 +39,6 @@ def add_c_reserve_req_1(
     Returns:
         gp.tupledict: The constraints for the spinning reserve requirement
     """
-    hours_per_step = 24  # len(timesteps)
     return model.addConstrs(
         (
             gp.quicksum(spin[unit, t] for unit in thermal_units)
@@ -64,6 +64,7 @@ def add_c_reserve_req_2(
     storage_units: list,
     total_demand: pd.Series,
     spin_requirement: pd.Series,
+    hours_per_step: int = 24,
 ) -> gp.tupledict:
     """Equation 67 of Kneuven et al (2019) based on Carrion and Arroyo (2006)
     and Ostrowski et al. (2012). The spinning reserve is expressed in terms of the
@@ -90,7 +91,6 @@ def add_c_reserve_req_2(
     Returns:
         gp.tupledict: The constraints for the spinning reserve requirement
     """
-    hours_per_step = 24  # For rolling horizon
     return model.addConstrs(
         (
             gp.quicksum(
@@ -167,6 +167,7 @@ def add_c_flow_balance(
     demand: pd.DataFrame,
     gen_loss_factor: float,
     line_loss_factor: float,
+    hours_per_step: int = 24,
 ) -> gp.tupledict:
     """Adds power flow balance constraints to the optimization model.
 
@@ -241,8 +242,6 @@ def add_c_flow_balance(
 
     # Line efficiency (power received / power sent)
     line_efficiency = 1 - line_loss_factor
-
-    hours_per_step = 24  # For rolling horizon
 
     for t in timesteps:
         for node in nodes:
@@ -337,6 +336,7 @@ def add_c_angle_diff(
     step_k: int,
     edges: list,
     susceptance: pd.DataFrame,
+    hours_per_step: int = 24,
 ) -> gp.tupledict:
     """Equation 64a of Kneuven et al (2019) expresses the power flow in a transmission line
     as a function of the voltage angle difference between the two buses it connects.
@@ -362,7 +362,7 @@ def add_c_angle_diff(
     return model.addConstrs(
         (
             flow_fwd[a, b, t] - flow_bwd[a, b, t]
-            == susceptance.loc[t + (step_k - 1) * 24, (a, b)]
+            == susceptance.loc[t + (step_k - 1) * hours_per_step, (a, b)]
             * (theta[a, t] - theta[b, t])
             for (a, b) in edges
             for t in timesteps
@@ -380,6 +380,7 @@ def add_c_kirchhoff(
     edges: list,
     cycle_map: dict,
     susceptance: pd.DataFrame,
+    hours_per_step: int = 24,
 ) -> gp.tupledict:
     """Equation 23b in Horsch et al (2018). This constraint implements
     the Kirchhoff circuit laws (KCL) directly on the flow variables.
@@ -401,7 +402,6 @@ def add_c_kirchhoff(
 
     """
 
-    hours_per_step = 24  # For rolling horizon
     kvl_constraints = gp.tupledict()
 
     # Build the cycle_incidence matrix once if it's static based on 'edges' and 'cycle_map'
@@ -487,6 +487,7 @@ def add_c_thermal_curtail_ess(
     thermal_must_take_units: list,
     thermal_derated_capacity: pd.DataFrame,
     ess_attached: dict,
+    hours_per_step: int = 24,
 ) -> gp.tupledict:
     """Adds curtailment constraints for must-take thermal units, considering ESS charging.
 
@@ -511,7 +512,6 @@ def add_c_thermal_curtail_ess(
     Returns:
         gp.tupledict: Dictionary of added curtailment constraints.
     """
-    hours_per_step = 24  # For rolling horizon
     constraints = gp.tupledict()
     for unit in thermal_must_take_units:
         has_storage = unit in ess_attached
@@ -546,6 +546,7 @@ def add_c_unit_curtail_ess(
     units: list,
     capacity_df: pd.DataFrame,
     ess_attached: dict[str, list[str]],
+    hours_per_step: int = 24,
 ) -> gp.tupledict:
     """Adds generic curtailment constraints for a specified unit type, considering ESS charging.
 
@@ -592,7 +593,9 @@ def add_c_unit_curtail_ess(
             constraints[cname] = model.addConstr(
                 (
                     pdispatch[unit, t] + pcurtail[unit, t] + pcharge_unit_t
-                    == get_capacity_value(t, unit, step_k, capacity_df)
+                    == get_capacity_value(
+                        t, unit, step_k, capacity_df, hours_per_step=hours_per_step
+                    )
                 ),
                 name=cname,
             )
@@ -610,6 +613,7 @@ def add_c_unit_curtail_ess_daily(
     units: list,
     capacity_df: pd.DataFrame,
     ess_attached: dict[str, list[str]],
+    hours_per_step: int = 24,
 ) -> gp.tupledict:
     """Adds daily energy balance constraints for specified units, considering ESS charging.
 
@@ -649,11 +653,12 @@ def add_c_unit_curtail_ess_daily(
     """
     constraints = gp.tupledict()
     max_day = sim_horizon // 24
+    start_day = 1 + (step_k - 1) * (hours_per_step // 24)
     for unit in units:
         has_storage = unit in ess_attached
-        for day in range(step_k, step_k + max_day):
+        for day in range(start_day, start_day + max_day):
 
-            current_day = day - step_k + 1
+            current_day = day - start_day + 1
             timesteps_in_day = range(1 + (current_day - 1) * 24, current_day * 24 + 1)
 
             pcharge_unit_day = 0

@@ -19,6 +19,7 @@ class ComponentBuilder(ABC):
         self.model = model
         self.inputs = inputs
         self.sim_horizon = inputs.sim_horizon
+        self.hours_per_step = inputs.hours_per_step
         self.timesteps = range(1, self.inputs.sim_horizon + 1)
 
     @abstractmethod

@@ -23,11 +23,12 @@ def get_thermal_opex_coeff(
     fuel_contracts: dict,
     contract_costs: dict,
     thermal_heat_rate: dict,
+    hours_per_step: int = 24,
 ) -> dict:
     """Variable cost is a function of fuel cost, heat rate, and opex."""
     return {
         (unit, t): (
-            contract_costs[(fuel_contracts[unit], t + (step_k - 1) * 24)]
+            contract_costs[(fuel_contracts[unit], t + (step_k - 1) * hours_per_step)]
             * thermal_heat_rate[unit]
         )
         + thermal_opex[unit]
@@ -56,6 +57,7 @@ def get_marginal_cost_coeff(
     units: list,
     nondispatch_contracts: dict,
     contract_costs: dict,
+    hours_per_step: int = 24,
 ) -> dict:
     """
     Generic helper function to calculate coefficients based on marginal cost or a similar attribute for a list of units.
@@ -71,7 +73,9 @@ def get_marginal_cost_coeff(
         A dictionary mapping (unit, t) tuples to the calculated coefficients
     """
     return {
-        (unit, t): contract_costs[(nondispatch_contracts[unit], t + (step_k - 1) * 24)]
+        (unit, t): contract_costs[
+            (nondispatch_contracts[unit], t + (step_k - 1) * hours_per_step)
+        ]
         for t in timesteps
         for unit in units
     }

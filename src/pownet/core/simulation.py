@@ -76,6 +76,7 @@ class Simulator:
         sim_horizon: int,
         steps_to_run: int,
         num_sim_days: int = 365,
+        hours_per_step: int = 24,
         to_process_inputs: bool = True,
         solver: str = "gurobi",
         log_to_console: bool = True,
@@ -102,7 +103,7 @@ class Simulator:
         """
 
         if steps_to_run is None:
-            steps_to_run = num_sim_days - (sim_horizon // 24 - 1)
+            steps_to_run = (num_sim_days * 24 - sim_horizon) // hours_per_step + 1
 
         # To create files with "pownet_" prefix
         if to_process_inputs:
@@ -120,6 +121,7 @@ class Simulator:
             year=self.model_year,
             sim_horizon=sim_horizon,
             num_sim_days=num_sim_days,
+            hours_per_step=hours_per_step,
             use_spin_var=self.use_spin_var,
             dc_opf=self.dc_opf,
             spin_reserve_factor=self.spin_reserve_factor,

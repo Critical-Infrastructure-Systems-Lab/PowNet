@@ -86,12 +86,14 @@ class SystemRecord:
             None
         """
 
+        hours_per_step = self.inputs.hours_per_step
+
         def _extract_vartype_data(df: pd.DataFrame, vartype: str) -> dict[str, float]:
             """Extracts data for a specific 'vartype' from the DataFrame and converts it to a dictionary."""
             return (
                 df[
-                    (df["vartype"] == vartype) & (df["timestep"] == 24)
-                ]  # Only considers values of the last hour
+                    (df["vartype"] == vartype) & (df["timestep"] == hours_per_step)
+                ]  # Only considers values of the last committed hour
                 .drop("vartype", axis=1)
                 .set_index(["node"])  # Assume generator names do not repeat
                 .to_dict()["value"]
@@ -106,9 +108,9 @@ class SystemRecord:
             pat_vartype, expand=True
         )
 
-        node_vars = parse_node_variables(solution, self.inputs.sim_horizon, step_k)
-        # Only keep 24-hours as we are doing rolling horizon
-        node_vars = node_vars[node_vars["timestep"] <= 24]
+        node_vars = parse_node_variables(solution, hours_per_step, step_k)
+        # Keep only the committed hours for this step (e.g., 24h in rolling horizon or full block)
+        node_vars = node_vars[node_vars["timestep"] <= hours_per_step]
         ##################
         # Initial conditions: vpower (p), commitment (u),
         # startup (v), shutdown (w), and storage's charge_state
@@ -119,16 +121,16 @@ class SystemRecord:
         self.current_w = _extract_vartype_data(node_vars, "shutdown")
         self.current_charge_state = _extract_vartype_data(node_vars, "charge_state")
 
-        # Need to calculate the minimum time on/off
+        # Need to calculate the minimum time on/off over the committed window
         self.current_min_on = calc_remaining_on_duration(
             node_vars,
-            sim_horizon=24,
+            sim_horizon=hours_per_step,
             thermal_units=self.inputs.thermal_units,
             TU=self.inputs.TU,
         )
         self.current_min_off = calc_remaining_off_duration(
             node_vars,
-            sim_horizon=24,
+            sim_horizon=hours_per_step,
             thermal_units=self.inputs.thermal_units,
             TD=self.inputs.TD,
         )
@@ -140,7 +142,7 @@ class SystemRecord:
             self.lmp_df = pd.concat(
                 [
                     self.lmp_df,
-                    parse_lmp(lmp, self.inputs.sim_horizon, step_k).drop(
+                    parse_lmp(lmp, hours_per_step, step_k).drop(
                         "timestep", axis=1
                     ),
                 ],
@@ -151,20 +153,18 @@ class SystemRecord:
         # Append results to the existing dataframes in batch mode
         # otherwise, write to disk at each step_k if specified
         ##################
-        # Keep outputs from the first 24-hr under rolling horizon for day-ahead planning
-        node_vars = node_vars[node_vars["timestep"] <= 24]
         node_vars = node_vars.drop(["varname", "timestep"], axis=1)
 
         flow_vars = parse_flow_variables(
-            solution=solution, sim_horizon=self.inputs.sim_horizon, step_k=step_k
+            solution=solution, hours_per_step=hours_per_step, step_k=step_k
         )
-        flow_vars = flow_vars[flow_vars["timestep"] <= 24]
+        flow_vars = flow_vars[flow_vars["timestep"] <= hours_per_step]
         flow_vars = flow_vars.drop("timestep", axis=1)
 
         syswide_vars = parse_syswide_variables(
-            solution=solution, sim_horizon=self.inputs.sim_horizon, step_k=step_k
+            solution=solution, hours_per_step=hours_per_step, step_k=step_k
         )
-        syswide_vars = syswide_vars[syswide_vars["timestep"] <= 24]
+        syswide_vars = syswide_vars[syswide_vars["timestep"] <= hours_per_step]
         syswide_vars = syswide_vars.drop("timestep", axis=1)
 
         if self.batch_mode:

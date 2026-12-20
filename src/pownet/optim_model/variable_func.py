@@ -16,8 +16,9 @@ def add_var_with_variable_ub(
     step_k: int,
     units: list,
     capacity_df: pd.DataFrame,
+    hours_per_step: int = 24,
 ) -> gp.tupledict:
-    """Add a variable with a variable upper bound in a day-ahead rolling horizon optimization.
+    """Add a variable with a variable upper bound in a rolling or block horizon optimization.
 
     Args:
         model (gp.Model): The optimization model.
@@ -26,6 +27,7 @@ def add_var_with_variable_ub(
         step_k (int): The step index.
         units (list): The list of units.
         capacity_df (pd.DataFrame): The dataframe of capacities.
+        hours_per_step (int): Number of hours advanced per simulation step.
 
     Returns:
         gp.tupledict: The variable with a variable upper bound.
@@ -37,7 +39,9 @@ def add_var_with_variable_ub(
         timesteps,
         lb=0,
         ub={
-            (unit, t): get_capacity_value(t, unit, step_k, capacity_df)
+            (unit, t): get_capacity_value(
+                t, unit, step_k, capacity_df, hours_per_step=hours_per_step
+            )
             for t in timesteps
             for unit in units
         },
@@ -50,6 +54,7 @@ def update_var_with_variable_ub(
     variables: gp.tupledict,
     step_k: int,
     capacity_df: pd.DataFrame,
+    hours_per_step: int = 24,
 ) -> None:
     """Update the time-dependent upper bound of the variable.
 
@@ -57,12 +62,15 @@ def update_var_with_variable_ub(
         variables (gp.tupledict): The variable with a variable upper bound.
         step_k (int): The step index.
         capacity_df (pd.DataFrame): The dataframe of capacities.
+        hours_per_step (int): Number of hours advanced per simulation step.
 
     Returns:
         None
     """
     for (unit, t), v in variables.items():
-        capacity_value = get_capacity_value(t, unit, step_k, capacity_df)
+        capacity_value = get_capacity_value(
+            t, unit, step_k, capacity_df, hours_per_step=hours_per_step
+        )
         v.ub = capacity_value
     return
 
@@ -72,9 +80,9 @@ def update_flow_vars(
     step_k: int,
     capacity_df: pd.DataFrame,
     line_capacity_factor: float,
+    hours_per_step: int = 24,
 ) -> None:
     """Update the lower and upper bounds of the flow variables based on the capacity dataframes"""
-    hours_per_step = 24
     for (node1, node2, t), flow_variable in flow_variables.items():
         edge = (node1, node2)
         line_capacity = capacity_df.loc[t + (step_k - 1) * hours_per_step, edge]

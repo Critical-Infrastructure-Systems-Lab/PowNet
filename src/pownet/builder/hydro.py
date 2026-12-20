@@ -77,6 +77,7 @@ class HydroUnitBuilder(ComponentBuilder):
             step_k=step_k,
             units=self.inputs.hydro_unit_node.keys(),
             capacity_df=self.inputs.hydro_capacity,
+            hours_per_step=self.hours_per_step,
         )
 
         # --- Daily/weekly hydropower are limited by contracted capacity
@@ -141,6 +142,7 @@ class HydroUnitBuilder(ComponentBuilder):
             units=self.inputs.hydro_units,
             nondispatch_contracts=self.inputs.nondispatch_contracts,
             contract_costs=self.inputs.contract_costs,
+            hours_per_step=self.hours_per_step,
         )
         self.total_energy_cost_expr = self.phydro.prod(energy_cost_coeffs)
 
@@ -166,6 +168,7 @@ class HydroUnitBuilder(ComponentBuilder):
             sim_horizon=self.inputs.sim_horizon,
             hydro_units=self.inputs.daily_hydro_unit_node.keys(),
             hydro_capacity=self.inputs.daily_hydro_capacity,
+            hours_per_step=self.hours_per_step,
         )
 
         # Weekly lower and upper bounds
@@ -177,6 +180,7 @@ class HydroUnitBuilder(ComponentBuilder):
             hydro_units=self.inputs.weekly_hydro_unit_node.keys(),
             hydro_capacity=self.inputs.weekly_hydro_capacity,
             hydro_capacity_min=self.inputs.hydro_min_capacity,
+            hours_per_step=self.hours_per_step,
         )
 
         if self.inputs.use_nondispatch_status_var:
@@ -197,6 +201,7 @@ class HydroUnitBuilder(ComponentBuilder):
             variables=self.hourly_phydro,
             step_k=step_k,
             capacity_df=self.inputs.hydro_capacity,
+            hours_per_step=self.hours_per_step,
         )
 
     def update_constraints(self, step_k: int, init_conds: dict, **kwargs) -> None:
@@ -217,6 +222,7 @@ class HydroUnitBuilder(ComponentBuilder):
             sim_horizon=self.inputs.sim_horizon,
             hydro_units=self.inputs.daily_hydro_unit_node.keys(),
             hydro_capacity=self.inputs.daily_hydro_capacity,
+            hours_per_step=self.hours_per_step,
         )
 
         self.model.remove(self.c_hydro_limit_weekly)
@@ -228,6 +234,7 @@ class HydroUnitBuilder(ComponentBuilder):
             hydro_units=self.inputs.weekly_hydro_unit_node.keys(),
             hydro_capacity=self.inputs.weekly_hydro_capacity,
             hydro_capacity_min=self.inputs.hydro_min_capacity,
+            hours_per_step=self.hours_per_step,
         )
 
     def update_daily_hydropower_capacity(
@@ -241,6 +248,7 @@ class HydroUnitBuilder(ComponentBuilder):
             sim_horizon=self.inputs.sim_horizon,
             hydro_units=self.inputs.daily_hydro_unit_node.keys(),
             hydro_capacity_dict=new_capacity,
+            hours_per_step=self.hours_per_step,
         )
 
     def get_variables(self) -> dict[str, gp.tupledict]:
