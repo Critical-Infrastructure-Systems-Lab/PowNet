@@ -613,89 +613,39 @@ class SystemBuilder(ComponentBuilder):
             )
 
     def update_constraints(self, step_k: int, init_conds: dict) -> None:
-        spin_vars = self.registry.spin
-        vpowerbar_vars = self.registry.vpowerbar
-        thermal_status_vars = self.registry.status
-
-        pthermal = self.registry.pthermal
         phydro = self.registry.phydro
-        psolar = self.registry.psolar
-        pwind = self.registry.pwind
-        pimp = self.registry.pimp
-
         pcharge = self.registry.pcharge
-        pdischarge = self.registry.pdischarge
-        charge_state = self.registry.charge_state
 
-        # --- Spinning reserve constraints ---
-        self.model.remove(self.c_reserve_req)
+        # --- Spinning reserve constraints (in-place RHS update) ---
         if self.inputs.use_spin_var:
-            self.c_reserve_req = system_constr.add_c_reserve_req_1(
-                model=self.model,
-                spin=spin_vars,
-                charge_state=charge_state,
-                spin_shortfall=self.spin_shortfall,
+            system_constr.update_c_reserve_req_1(
+                constrs=self.c_reserve_req,
                 timesteps=self.timesteps,
                 step_k=step_k,
-                thermal_units=self.inputs.thermal_units,
-                storage_units=self.inputs.storage_units,
                 spin_requirement=self.inputs.spin_requirement,
                 hours_per_step=self.hours_per_step,
             )
         else:
-            self.c_reserve_req = system_constr.add_c_reserve_req_2(
-                model=self.model,
-                pbar=vpowerbar_vars,
-                u=thermal_status_vars,
-                charge_state=charge_state,
-                spin_shortfall=self.spin_shortfall,
+            system_constr.update_c_reserve_req_2(
+                constrs=self.c_reserve_req,
                 timesteps=self.timesteps,
                 step_k=step_k,
-                thermal_units=self.inputs.thermal_units,
-                thermal_min_capacity=self.inputs.thermal_min_capacity,
-                storage_units=self.inputs.storage_units,
                 total_demand=self.inputs.total_demand,
                 spin_requirement=self.inputs.spin_requirement,
                 hours_per_step=self.hours_per_step,
             )
 
-        # --- Power flow balance constraints ---
-        self.model.remove(self.c_flow_balance)
-        self.c_flow_balance = system_constr.add_c_flow_balance(
-            model=self.model,
-            pthermal=pthermal,
-            phydro=phydro,
-            psolar=psolar,
-            pwind=pwind,
-            pimp=pimp,
-            pcharge=pcharge,
-            pdis=pdischarge,
-            pos_pmismatch=self.pos_pmismatch,
-            neg_pmismatch=self.neg_pmismatch,
-            flow_fwd=self.flow_fwd,
-            flow_bwd=self.flow_bwd,
+        # --- Power flow balance constraints (in-place RHS update) ---
+        system_constr.update_c_flow_balance(
+            constrs=self.c_flow_balance,
             timesteps=self.timesteps,
             step_k=step_k,
-            thermal_units=self.inputs.thermal_units,
-            hydro_units=self.inputs.hydro_units,
-            solar_units=self.inputs.solar_units,
-            wind_units=self.inputs.wind_units,
-            import_units=self.inputs.import_units,
-            nodes=self.inputs.nodes,
-            node_edge=self.inputs.node_edge,
-            node_generator=self.inputs.node_generator,
-            ess_charge_units=self.inputs.ess_substation_units,
-            ess_discharge_units=self.inputs.ess_attach_unit,
-            demand=self.inputs.demand,
             demand_nodes=self.inputs.demand_nodes,
-            gen_loss_factor=self.inputs.gen_loss_factor,
-            line_loss_factor=self.inputs.line_loss_factor,
+            demand=self.inputs.demand,
             hours_per_step=self.hours_per_step,
         )
-        self.registry.c_flow_balance = self.c_flow_balance
 
-        # --- DC-OPF constraints ---
-
+        # --- DC-OPF constraints (coefficients vary with susceptance: remove and re-add) ---
         if self.inputs.dc_opf == "voltage_angle":
             self.model.remove(self.c_angle_diff)
             self.c_angle_diff = system_constr.add_c_angle_diff(
@@ -726,38 +676,54 @@ class SystemBuilder(ComponentBuilder):
                     hours_per_step=self.hours_per_step,
                 )
 
-        # --- Curtailment constraints ---
-
-        # Thermal units
-        self.model.remove(self.c_thermal_curtail)
-        self.c_thermal_curtail = system_constr.add_c_thermal_curtail_ess(
-            model=self.model,
-            pthermal=pthermal,
-            pthermal_curtail=self.pthermal_curtail,
-            pcharge=pcharge,
+        # --- Curtailment constraints (in-place RHS update for fixed-structure rows) ---
+        system_constr.update_c_thermal_curtail_ess(
+            constrs=self.c_thermal_curtail,
             timesteps=self.timesteps,
             step_k=step_k,
-            thermal_derated_capacity=self.inputs.thermal_derated_capacity,
             thermal_must_take_units=self.inputs.thermal_must_take_units,
-            ess_attached=self.inputs.ess_thermal_units,
+            thermal_derated_capacity=self.inputs.thermal_derated_capacity,
             hours_per_step=self.hours_per_step,
         )
 
-        # Non-dispatchable units
-        self.model.remove(self.c_hydro_curtail_ess)
-        self.model.remove(self.c_solar_curtail_ess)
-        self.model.remove(self.c_wind_curtail_ess)
-        self.model.remove(self.c_import_curtail_ess)
-        self._add_nondispatchable_unit_curtailment(
-            phydro=phydro,
-            psolar=psolar,
-            pwind=pwind,
-            pimp=pimp,
-            pcharge=pcharge,
-            step_k=step_k,
+        nondispatch_curtail_updates = (
+            (
+                "hydro",
+                self.c_hydro_curtail_ess,
+                self.inputs.hydro_must_take_units,
+                self.inputs.hydro_capacity,
+            ),
+            (
+                "solar",
+                self.c_solar_curtail_ess,
+                self.inputs.solar_must_take_units,
+                self.inputs.solar_capacity,
+            ),
+            (
+                "wind",
+                self.c_wind_curtail_ess,
+                self.inputs.wind_must_take_units,
+                self.inputs.wind_capacity,
+            ),
+            (
+                "import",
+                self.c_import_curtail_ess,
+                self.inputs.import_must_take_units,
+                self.inputs.import_capacity,
+            ),
         )
+        for unit_type, constrs, units, capacity_df in nondispatch_curtail_updates:
+            system_constr.update_c_unit_curtail_ess(
+                constrs=constrs,
+                unit_type=unit_type,
+                timesteps=self.timesteps,
+                step_k=step_k,
+                units=units,
+                capacity_df=capacity_df,
+                hours_per_step=self.hours_per_step,
+            )
 
-        # Daily hydropower units
+        # Daily hydropower curtailment constraints (constraint names include global day)
         self.model.remove(self.c_daily_hydro_curtail_ess)
         self.c_daily_hydro_curtail_ess = system_constr.add_c_unit_curtail_ess_daily(
             model=self.model,

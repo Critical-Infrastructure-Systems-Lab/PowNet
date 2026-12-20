@@ -411,16 +411,26 @@ class ThermalUnitBuilder(ComponentBuilder):
         Returns:
             None
         """
-        self.model.remove(self.c_link_uvw_init)
-        self.c_link_uvw_init = thermal_unit_constr.add_c_link_uvw_init(
-            model=self.model,
-            u=self.status,
-            v=self.startup,
-            w=self.shutdown,
-            initial_u=init_conds["initial_u"],
+        # Fixed-structure constraints: update RHS in place
+        thermal_unit_constr.update_c_link_uvw_init(
+            constrs=self.c_link_uvw_init,
             thermal_units=self.thermal_units,
+            initial_u=init_conds["initial_u"],
+        )
+        thermal_unit_constr.update_c_ramp_down_init(
+            constrs=self.c_ramp_down_init,
+            thermal_units=self.thermal_units,
+            initial_p=init_conds["initial_p"],
+            initial_u=init_conds["initial_u"],
+            RD=self.inputs.RD,
+        )
+        thermal_unit_constr.update_c_ramp_up_init(
+            constrs=self.c_ramp_up_init,
+            thermal_units=self.thermal_units,
+            initial_p=init_conds["initial_p"],
         )
 
+        # Structurally changing constraints (varying coefficients or active horizon): remove and re-add
         self.model.remove(self.c_link_pu_upper)
         self.c_link_pu_upper = thermal_unit_constr.add_c_link_pu_upper(
             model=self.model,
@@ -450,32 +460,6 @@ class ThermalUnitBuilder(ComponentBuilder):
             sim_horizon=self.sim_horizon,
             thermal_units=self.thermal_units,
             initial_min_on=init_conds["initial_min_on"],
-        )
-
-        self.model.remove(self.c_ramp_down_init)
-        self.c_ramp_down_init = thermal_unit_constr.add_c_ramp_down_init(
-            model=self.model,
-            p=self.vpower,
-            w=self.shutdown,
-            thermal_units=self.thermal_units,
-            initial_p=init_conds["initial_p"],
-            initial_u=init_conds["initial_u"],
-            thermal_min_capacity=self.thermal_min_capacity,
-            RD=self.inputs.RD,
-            SD=self.inputs.SD,
-        )
-
-        self.model.remove(self.c_ramp_up_init)
-        self.c_ramp_up_init = thermal_unit_constr.add_c_ramp_up_init(
-            model=self.model,
-            pbar=self.vpowerbar,
-            u=self.status,
-            v=self.startup,
-            thermal_units=self.thermal_units,
-            initial_p=init_conds["initial_p"],
-            thermal_min_capacity=self.thermal_min_capacity,
-            RU=self.inputs.RU,
-            SU=self.inputs.SU,
         )
 
     def get_variables(self) -> dict[str, gp.tupledict]:

@@ -125,6 +125,25 @@ def add_c_hydro_limit_daily(
     return constraints
 
 
+def update_c_hydro_limit_daily(
+    constrs: gp.tupledict,
+    step_k: int,
+    sim_horizon: int,
+    hydro_units: list,
+    hydro_capacity: pd.DataFrame,
+    hours_per_step: int = 24,
+) -> None:
+    """Update RHS of daily hydropower limit constraints in place from a DataFrame."""
+    max_day = sim_horizon // 24
+    start_day = 1 + (step_k - 1) * (hours_per_step // 24)
+    for day in range(start_day, start_day + max_day):
+        current_day = day - start_day + 1
+        for hydro_unit in hydro_units:
+            constrs[f"hydro_limit_daily[{hydro_unit},{current_day}]"].RHS = (
+                hydro_capacity.loc[day, hydro_unit]
+            )
+
+
 def add_c_hydro_limit_daily_dict(
     model: gp.Model,
     phydro: gp.tupledict,
@@ -178,6 +197,27 @@ def add_c_hydro_limit_daily_dict(
                 name=cname,
             )
     return constraints
+
+
+def update_c_hydro_limit_daily_dict(
+    constrs: gp.tupledict,
+    step_k: int,
+    sim_horizon: int,
+    hydro_units: list,
+    hydro_capacity_dict: dict[tuple[str, int], float],
+    hours_per_step: int = 24,
+) -> None:
+    """Update RHS of daily hydropower limit constraints in place from a dict."""
+    if len(hydro_units) == 0:
+        return
+    max_day = sim_horizon // 24
+    start_day = 1 + (step_k - 1) * (hours_per_step // 24)
+    for day in range(start_day, start_day + max_day):
+        current_day = day - start_day + 1
+        for hydro_unit in hydro_units:
+            constrs[f"hydro_limit_daily[{hydro_unit},{current_day}]"].RHS = (
+                hydro_capacity_dict[hydro_unit, day]
+            )
 
 
 def add_c_hydro_limit_weekly(

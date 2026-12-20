@@ -51,6 +51,18 @@ def add_c_reserve_req_1(
     )
 
 
+def update_c_reserve_req_1(
+    constrs: gp.tupledict,
+    timesteps: range,
+    step_k: int,
+    spin_requirement: pd.Series,
+    hours_per_step: int = 24,
+) -> None:
+    """Update RHS of spinning reserve requirement (formulation 1) in place."""
+    for t in timesteps:
+        constrs[t].RHS = spin_requirement.loc[t + (step_k - 1) * hours_per_step]
+
+
 def add_c_reserve_req_2(
     model: gp.Model,
     pbar: gp.tupledict,
@@ -105,6 +117,20 @@ def add_c_reserve_req_2(
         ),
         name="reserveReq2",
     )
+
+
+def update_c_reserve_req_2(
+    constrs: gp.tupledict,
+    timesteps: range,
+    step_k: int,
+    total_demand: pd.Series,
+    spin_requirement: pd.Series,
+    hours_per_step: int = 24,
+) -> None:
+    """Update RHS of spinning reserve requirement (formulation 2) in place."""
+    for t in timesteps:
+        idx = t + (step_k - 1) * hours_per_step
+        constrs[t].RHS = total_demand.loc[idx] + spin_requirement[idx]
 
 
 def add_c_link_shortfall(
@@ -300,6 +326,21 @@ def add_c_flow_balance(
                 name=cname,
             )
     return constraints
+
+
+def update_c_flow_balance(
+    constrs: gp.tupledict,
+    timesteps: range,
+    step_k: int,
+    demand_nodes: list,
+    demand: pd.DataFrame,
+    hours_per_step: int = 24,
+) -> None:
+    """Update RHS (nodal demand) of power flow balance constraints in place."""
+    for t in timesteps:
+        idx = t + (step_k - 1) * hours_per_step
+        for node in demand_nodes:
+            constrs[f"flowBal[{node},{t}]"].RHS = demand.loc[idx, node]
 
 
 def add_c_ref_node(
@@ -535,6 +576,22 @@ def add_c_thermal_curtail_ess(
     return constraints
 
 
+def update_c_thermal_curtail_ess(
+    constrs: gp.tupledict,
+    timesteps: range,
+    step_k: int,
+    thermal_must_take_units: list,
+    thermal_derated_capacity: pd.DataFrame,
+    hours_per_step: int = 24,
+) -> None:
+    """Update RHS of must-take thermal curtailment constraints in place."""
+    for unit in thermal_must_take_units:
+        for t in timesteps:
+            constrs[f"thermal_curtail[{unit},{t}]"].RHS = thermal_derated_capacity.loc[
+                t + (step_k - 1) * hours_per_step, unit
+            ]
+
+
 def add_c_unit_curtail_ess(
     model: gp.Model,
     pdispatch: gp.tupledict,
@@ -600,6 +657,23 @@ def add_c_unit_curtail_ess(
                 name=cname,
             )
     return constraints
+
+
+def update_c_unit_curtail_ess(
+    constrs: gp.tupledict,
+    unit_type: str,
+    timesteps: range,
+    step_k: int,
+    units: list,
+    capacity_df: pd.DataFrame,
+    hours_per_step: int = 24,
+) -> None:
+    """Update RHS of non-dispatchable curtailment constraints in place."""
+    for unit in units:
+        for t in timesteps:
+            constrs[f"{unit_type}_curtail_ess[{unit},{t}]"].RHS = get_capacity_value(
+                t, unit, step_k, capacity_df, hours_per_step=hours_per_step
+            )
 
 
 def add_c_unit_curtail_ess_daily(

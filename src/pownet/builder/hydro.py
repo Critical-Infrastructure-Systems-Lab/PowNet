@@ -205,10 +205,8 @@ class HydroUnitBuilder(ComponentBuilder):
             None
         """
 
-        self.model.remove(self.c_hydro_limit_daily)
-        self.c_hydro_limit_daily = nondispatch_constr.add_c_hydro_limit_daily(
-            model=self.model,
-            phydro=self.phydro,
+        nondispatch_constr.update_c_hydro_limit_daily(
+            constrs=self.c_hydro_limit_daily,
             step_k=step_k,
             sim_horizon=self.inputs.sim_horizon,
             hydro_units=self.inputs.daily_hydro_unit_node.keys(),
@@ -231,10 +229,8 @@ class HydroUnitBuilder(ComponentBuilder):
     def update_daily_hydropower_capacity(
         self, step_k: int, new_capacity: dict[tuple[str, int], float]
     ) -> None:
-        self.model.remove(self.c_hydro_limit_daily)
-        self.c_hydro_limit_daily = nondispatch_constr.add_c_hydro_limit_daily_dict(
-            model=self.model,
-            phydro=self.phydro,
+        nondispatch_constr.update_c_hydro_limit_daily_dict(
+            constrs=self.c_hydro_limit_daily,
             step_k=step_k,
             sim_horizon=self.inputs.sim_horizon,
             hydro_units=self.inputs.daily_hydro_unit_node.keys(),

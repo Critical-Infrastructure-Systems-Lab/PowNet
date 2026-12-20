@@ -136,6 +136,17 @@ def add_c_unit_ess_balance_init(
     )
 
 
+def update_c_unit_ess_balance_init(
+    constrs: gp.tupledict,
+    units: list,
+    charge_state_init: dict[str, float],
+    self_discharge_rate: dict[str, float],
+) -> None:
+    """Update RHS of initial energy storage balance constraints in place."""
+    for unit in units:
+        constrs[unit].RHS = (1 - self_discharge_rate[unit]) * charge_state_init[unit]
+
+
 def add_c_unit_ess_balance(
     model: gp.Model,
     pcharge: gp.tupledict,

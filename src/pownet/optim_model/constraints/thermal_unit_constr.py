@@ -38,6 +38,16 @@ def add_c_link_uvw_init(
     )
 
 
+def update_c_link_uvw_init(
+    constrs: gp.tupledict,
+    thermal_units: list,
+    initial_u: dict,
+) -> None:
+    """Update RHS of initial commitment-linking constraints in place."""
+    for unit in thermal_units:
+        constrs[unit].RHS = initial_u[unit]
+
+
 def add_c_link_uvw(
     model: gp.Model,
     u: gp.tupledict,
@@ -554,6 +564,18 @@ def add_c_ramp_down_init(
     )
 
 
+def update_c_ramp_down_init(
+    constrs: gp.tupledict,
+    thermal_units: list,
+    initial_p: dict,
+    initial_u: dict,
+    RD: dict,
+) -> None:
+    """Update RHS of initial ramp-down constraints in place."""
+    for unit in thermal_units:
+        constrs[unit].RHS = RD[unit] * initial_u[unit] - initial_p[unit]
+
+
 def add_c_ramp_down(
     model: gp.Model,
     p: gp.tupledict,
@@ -634,6 +656,16 @@ def add_c_ramp_up_init(
         ),
         name="rampUpInit",
     )
+
+
+def update_c_ramp_up_init(
+    constrs: gp.tupledict,
+    thermal_units: list,
+    initial_p: dict,
+) -> None:
+    """Update RHS of initial ramp-up constraints in place."""
+    for unit in thermal_units:
+        constrs[unit].RHS = initial_p[unit]
 
 
 def add_c_ramp_up(

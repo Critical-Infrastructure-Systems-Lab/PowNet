@@ -229,19 +229,11 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
         Returns:
             None
         """
-        self.model.remove(self.c_unit_ess_balance_init)
-        self.c_unit_ess_balance_init = (
-            energy_storage_constr.add_c_unit_ess_balance_init(
-                model=self.model,
-                pcharge=self.pcharge,
-                pdischarge=self.pdischarge,
-                charge_state=self.charge_state,
-                units=self.inputs.storage_units,
-                charge_state_init=init_conds["initial_charge_state"],
-                charge_efficiency=self.inputs.ess_charge_efficiency,
-                discharge_efficiency=self.inputs.ess_discharge_efficiency,
-                self_discharge_rate=self.inputs.ess_self_discharge_rate,
-            )
+        energy_storage_constr.update_c_unit_ess_balance_init(
+            constrs=self.c_unit_ess_balance_init,
+            units=self.inputs.storage_units,
+            charge_state_init=init_conds["initial_charge_state"],
+            self_discharge_rate=self.inputs.ess_self_discharge_rate,
         )
 
     def get_variables(self) -> dict[str, gp.tupledict]:
