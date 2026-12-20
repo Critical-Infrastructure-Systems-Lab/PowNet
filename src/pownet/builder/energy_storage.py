@@ -58,7 +58,7 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
         # Constraints
         # Constraints
         self.c_link_ess_charge = gp.tupledict()
-        self.c_link_ess_dischage = gp.tupledict()
+        self.c_link_ess_discharge = gp.tupledict()
         self.c_link_ess_state = gp.tupledict()
         self.c_unit_ess_balance_init = gp.tupledict()
         self.c_unit_ess_balance = gp.tupledict()
@@ -165,7 +165,7 @@ class EnergyStorageUnitBuilder(ComponentBuilder):
             max_charge=self.inputs.ess_max_charge,
         )
 
-        self.c_link_ess_dischage = energy_storage_constr.add_c_link_ess_discharge(
+        self.c_link_ess_discharge = energy_storage_constr.add_c_link_ess_discharge(
             model=self.model,
             pdischarge=self.pdischarge,
             udischarge=self.udischarge,

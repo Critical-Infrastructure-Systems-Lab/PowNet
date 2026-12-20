@@ -121,7 +121,7 @@ class PowerWaterCoupler:
                     f"PowNet: Day {step_k + 1} - Reservoirs converged at iteration {reop_k}"
                 )
 
-            logger.info("Max deviations:", max_deviation)
+            logger.info("Max deviations: %s", max_deviation)
 
             if reop_k > max_reop_iter:
                 raise ValueError(
