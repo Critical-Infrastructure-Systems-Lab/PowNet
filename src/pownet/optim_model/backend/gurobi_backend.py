@@ -13,7 +13,7 @@ def _import_gurobipy():
     except ImportError as exc:
         raise ImportError(
             "gurobipy is required for solver='gurobi'. "
-            "Install it or choose solver='highs'."
+            "Install it with `pip install pownet[gurobi]` or choose solver='highs'."
         ) from exc
     return gp
 
