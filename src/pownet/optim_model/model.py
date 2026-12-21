@@ -4,7 +4,6 @@ import logging
 import os
 from typing import Any
 
-import highspy
 import pandas as pd
 
 from pownet.data_utils import (
@@ -25,7 +24,6 @@ class PowerSystemModel:
         # Keep self.model pointing to the active native model for backwards compatibility
         self.model: Any = self.backend.raw_model
         self.solver: str = self.backend.solver_name
-        self._highs_mps_instance: Any = None
 
         # Rounding related variables
         self.status_vars: dict | None = None
@@ -35,57 +33,19 @@ class PowerSystemModel:
     def write_mps(self, output_folder: str, filename: str):
         self.backend.write_model(os.path.join(output_folder, f"{filename}.mps"))
 
-    def _optimize_highs_via_mps(
-        self, log_to_console: bool, mipgap: float, timelimit: int, num_threads: int
-    ):
-        """Temporary MPS fallback when solving a GurobiBackend model with HiGHS (removed in Stage 6)."""
-        mps_file = "temp_instance_for_HiGHs.mps"
-        self.backend.write_model(mps_file)
-        h = highspy.Highs()
-        h.readModel(mps_file)
-        h.setOptionValue("log_to_console", log_to_console)
-        h.setOptionValue("mip_rel_gap", mipgap)
-        h.setOptionValue("time_limit", timelimit)
-        h.setOptionValue("threads", num_threads)
-        h.setOptionValue("solver", "simplex")
-        h.run()
-        os.remove(mps_file)
-        self._highs_mps_instance = h
-        self.model = h
-
     def optimize(
         self,
-        solver: str | None = None,
         log_to_console: bool = True,
         mipgap: float = 1e-3,
         timelimit: int = 600,
         num_threads: int = 0,
     ):
-        target_solver = solver if solver is not None else self.backend.solver_name
-        if target_solver not in ("gurobi", "highs"):
-            raise ValueError("The solver must be either 'gurobi' or 'highs'")
-
-        self.solver = target_solver
-        if target_solver == self.backend.solver_name:
-            self._highs_mps_instance = None
-            self.model = self.backend.raw_model
-            self.backend.optimize(
-                log_to_console=log_to_console,
-                mipgap=mipgap,
-                timelimit=timelimit,
-                num_threads=num_threads,
-            )
-        elif target_solver == "highs":
-            self._optimize_highs_via_mps(
-                log_to_console=log_to_console,
-                mipgap=mipgap,
-                timelimit=timelimit,
-                num_threads=num_threads,
-            )
-        else:
-            raise ValueError(
-                f"Cannot optimize a '{self.backend.solver_name}' model with solver='{target_solver}'."
-            )
+        self.backend.optimize(
+            log_to_console=log_to_console,
+            mipgap=mipgap,
+            timelimit=timelimit,
+            num_threads=num_threads,
+        )
 
     def optimize_with_rounding(
         self,
@@ -113,47 +73,28 @@ class PowerSystemModel:
         self.model = self.backend.raw_model
 
     def check_feasible(self) -> bool:
-        if self._highs_mps_instance is not None:
-            status = self._highs_mps_instance.getModelStatus()
-            return self._highs_mps_instance.modelStatusToString(status) == "Optimal"
         return self.backend.is_feasible()
 
     def write_ilp_mps(self, output_folder: str, instance_name: str):
         self.backend.write_iis(output_folder, instance_name)
 
     def get_objval(self) -> float:
-        if self._highs_mps_instance is not None:
-            return float(self._highs_mps_instance.getInfo().objective_function_value)
         return self.backend.get_objval()
 
     def get_status(self):
-        if self._highs_mps_instance is not None:
-            return self._highs_mps_instance.getModelStatus()
         return self.backend.get_status()
 
     def get_model(self):
         return self.model
 
     def get_solution(self) -> pd.DataFrame:
-        if self._highs_mps_instance is not None:
-            h = self._highs_mps_instance
-            return pd.DataFrame(
-                {
-                    "varname": [h.getColName(i)[1] for i in range(h.getNumCol())],
-                    "value": h.getSolution().col_value,
-                }
-            )
         return pd.DataFrame(self.backend.get_solution())
 
     def get_runtime(self) -> float:
-        if self._highs_mps_instance is not None:
-            return float(self._highs_mps_instance.getRunTime())
         return self.backend.get_runtime()
 
     def solve_for_lmp(self) -> dict:
         """Return the locational marginal price (LMP) at each node."""
-        if self._highs_mps_instance is not None:
-            raise NotImplementedError("This method is not implemented for HiGHs solver")
         model_fixed = self.backend.fixed()
         try:
             model_fixed.optimize(log_to_console=False)

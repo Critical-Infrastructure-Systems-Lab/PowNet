@@ -88,9 +88,9 @@ def add_c_unit_ess_balance_init(
     return backend.add_constrs(
         {
             unit: charge_state[unit, t]
+            - charge_efficiency[unit] * pcharge[unit, t]
+            + pdischarge[unit, t] / discharge_efficiency[unit]
             == (1 - self_discharge_rate[unit]) * charge_state_init[unit]
-            + charge_efficiency[unit] * pcharge[unit, t]
-            - pdischarge[unit, t] / discharge_efficiency[unit]
             for unit in units
         },
         name="unit_ess_balance_init",

@@ -130,5 +130,11 @@ class TestGurobiBackendContract(unittest.TestCase):
             create_backend("nonexistent_solver")
 
 
+class TestHighsBackendContract(TestGurobiBackendContract):
+    """Run the exact same SolverBackend contract suite on native HighsBackend."""
+
+    SOLVER = "highs"
+
+
 if __name__ == "__main__":
     unittest.main()

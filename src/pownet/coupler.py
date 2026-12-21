@@ -13,7 +13,6 @@ class PowerWaterCoupler:
         self,
         model_builder: ModelBuilder,
         reservoir_manager: ReservoirManager,
-        solver: str = "gurobi",
         mip_gap: float = 0.0001,
         timelimit: float = 600,
         log_to_console: bool = False,
@@ -24,7 +23,6 @@ class PowerWaterCoupler:
         Args:
             model_builder (ModelBuilder): ModelBuilder object to build the power system model.
             reservoir_manager (ReservoirManager): ReservoirManager object to manage the water system.
-            solver (str): Solver to use for optimization. Default is "gurobi".
             mip_gap (float): MIP gap for optimization. Default is 0.0001.
             timelimit (float): Time limit for optimization in seconds. Default is 600.
             log_to_console (bool): Whether to log to console. Default is False.
@@ -35,7 +33,6 @@ class PowerWaterCoupler:
         self.model_builder = model_builder
         self.reservoir_manager = reservoir_manager
 
-        self.solver = solver
         self.mipgap = mip_gap
         self.timelimit = timelimit
         self.log_to_console = log_to_console
@@ -136,7 +133,6 @@ class PowerWaterCoupler:
                 step_k=step_k, new_capacity=proposed_capacity
             )
             power_system_model.optimize(
-                solver=self.solver,
                 mipgap=self.mipgap,
                 timelimit=self.timelimit,
                 log_to_console=self.log_to_console,

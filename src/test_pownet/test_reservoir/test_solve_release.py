@@ -65,6 +65,24 @@ class TestSolveReleaseFromTargetStorage(unittest.TestCase):
         self.assertAlmostEqual(spill[2], 0.0, places=6)
         self.assertAlmostEqual(spill[3], 0.0, places=6)
 
+        # Verify native HiGHS gives the exact same result as Gurobi (including int64 Series)
+        r_h, sp_h, st_h, obj_h = solve_release_from_target_storage(
+            reservoir_name="R_spill",
+            start_day=1,
+            end_day=3,
+            max_release=30.0,
+            max_storage=100.0,
+            initial_storage=90.0,
+            target_storage=target.astype("int64"),
+            minflow=minflow.astype("int64"),
+            total_inflow=inflow.astype("int64"),
+            solver="highs",
+        )
+        for d in days:
+            self.assertAlmostEqual(r_h[d], release[d], places=5)
+            self.assertAlmostEqual(sp_h[d], spill[d], places=5)
+            self.assertAlmostEqual(st_h[d], storage[d], places=5)
+
 
 class TestSolveReleaseFromDispatch(unittest.TestCase):
 

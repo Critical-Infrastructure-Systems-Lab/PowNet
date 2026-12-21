@@ -137,7 +137,7 @@ class Simulator:
 
         ####################### Simulation
         self.system_record = SystemRecord(self.inputs)
-        model_builder = ModelBuilder(self.inputs)
+        model_builder = ModelBuilder(self.inputs, solver=solver)
 
         # Initially, all thermal units are off. They have to be switched on from cold start
         init_conditions = create_init_condition(
@@ -158,7 +158,6 @@ class Simulator:
                 )
             # Optimization
             power_system_model.optimize(
-                solver=solver,
                 log_to_console=log_to_console,
                 mipgap=mipgap,
                 timelimit=timelimit,

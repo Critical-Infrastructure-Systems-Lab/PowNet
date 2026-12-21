@@ -98,13 +98,13 @@ class ReservoirManager:
             reservoir_names=self.reservoirs.keys(), flow_paths=flow_paths
         )
 
-    def simulate(self) -> None:
+    def simulate(self, solver: str = "gurobi") -> None:
         """Simulate the reservoir operations to get hydropower time series."""
         for unit_name in self.simulation_order:
             reservoir = self.reservoirs[unit_name]
             total_upstream_flow = find_upstream_flow(reservoir, self.reservoirs)
             reservoir.set_upstream_flow(total_upstream_flow)
-            reservoir.simulate()
+            reservoir.simulate(solver=solver)
 
     def get_hydropower_ts(
         self, unit_node_mapping: dict[str, str] = None

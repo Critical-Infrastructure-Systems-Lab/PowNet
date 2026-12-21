@@ -41,7 +41,6 @@ class TestPowerWaterCoupler(unittest.TestCase):
         self.coupler = PowerWaterCoupler(
             model_builder=self.mock_model_builder,
             reservoir_manager=self.mock_reservoir_manager,
-            solver="test_solver",
             mip_gap=0.001,
             timelimit=300,
             log_to_console=False,

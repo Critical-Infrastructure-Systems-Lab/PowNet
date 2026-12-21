@@ -218,7 +218,8 @@ def add_c_flow_balance(
                 + net_line_flow_into_node
                 + mismatch
                 + storage_discharge
-                == demand_n_t + storage_charge,
+                - storage_charge
+                == demand_n_t,
                 name=cname,
             )
     return constraints

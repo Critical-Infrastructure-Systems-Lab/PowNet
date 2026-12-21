@@ -131,7 +131,7 @@ class Reservoir:
 
         self.upstream_flow = upstream_flow
 
-    def simulate(self, initial_storage: float = None) -> None:
+    def simulate(self, initial_storage: float = None, solver: str = "gurobi") -> None:
         """Simulate the operation of the reservoir. This method calculates the release,
         spill, storage, level, and daily hydropower.
         """
@@ -166,6 +166,7 @@ class Reservoir:
             target_storage=self.target_storage,
             minflow=self.minflow_ts,
             total_inflow=self.inflow_ts + self.upstream_flow,
+            solver=solver,
         )
 
         # Calculate the level of the reservoir based on the storage

@@ -26,7 +26,7 @@ def add_c_link_uvw_init(
     backend = ensure_backend(model)
     return backend.add_constrs(
         {
-            unit: u[unit, 1] - initial_u[unit] == v[unit, 1] - w[unit, 1]
+            unit: u[unit, 1] - v[unit, 1] + w[unit, 1] == initial_u[unit]
             for unit in thermal_units
         },
         name="link_uvw_init",
@@ -376,9 +376,9 @@ def add_c_ramp_down_init(
     backend = ensure_backend(model)
     return backend.add_constrs(
         {
-            unit: initial_p[unit] - p[unit, 1]
-            <= (SD[unit] - thermal_min_capacity[unit] - RD[unit]) * w[unit, 1]
-            + RD[unit] * initial_u[unit]
+            unit: -p[unit, 1]
+            - (SD[unit] - thermal_min_capacity[unit] - RD[unit]) * w[unit, 1]
+            <= RD[unit] * initial_u[unit] - initial_p[unit]
             for unit in thermal_units
         },
         name="rampDownInit",
@@ -438,9 +438,10 @@ def add_c_ramp_up_init(
     backend = ensure_backend(model)
     return backend.add_constrs(
         {
-            unit: pbar[unit, 1] - initial_p[unit]
-            <= (SU[unit] - thermal_min_capacity[unit] - RU[unit]) * v[unit, 1]
-            + RU[unit] * u[unit, 1]
+            unit: pbar[unit, 1]
+            - (SU[unit] - thermal_min_capacity[unit] - RU[unit]) * v[unit, 1]
+            - RU[unit] * u[unit, 1]
+            <= initial_p[unit]
             for unit in thermal_units
         },
         name="rampUpInit",
